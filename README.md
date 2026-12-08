@@ -21,6 +21,19 @@ The configurator's regular remapping, lighting, profile and magnetic-switch cont
 remain available. Hardware support depends on IPI's website; this wrapper was tested
 with a QBZ75.
 
+## Screenshots
+
+Click **Profile automation** in the top-right corner, immediately to the left of
+the light/dark icon, to open the new profile automation window.
+
+![IPI keyboard configurator with the Profile automation button at the top right](docs/screenshots/ipi-configurator.png)
+
+The button opens the window shown below. Choose whether to switch when an app has
+focus or is running, set your default keyboard profile, and add rules pairing apps
+with profiles. Use **Browse for executable…** to choose an app that is not running.
+
+![Profile automation window opened from the top-right button, showing app rules and profile settings](docs/screenshots/profile-automation.png)
+
 ## Development
 
 ```powershell
