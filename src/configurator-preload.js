@@ -1,0 +1,96 @@
+'use strict';
+
+const { ipcRenderer } = require('electron');
+
+// Keep the launcher in the isolated preload; expose no local APIs to IPI scripts.
+window.addEventListener('DOMContentLoaded', () => {
+  if (window.top !== window || location.origin !== 'https://qbz.ipigame.cn') return;
+
+  const host = document.createElement('span');
+  host.id = 'ipi-wrapper-launcher';
+  host.style.cssText = 'display:none;align-items:center;flex-shrink:0;margin-right:12px;';
+  const root = host.attachShadow({ mode: 'closed' });
+  root.innerHTML = `
+    <style>
+      :host { --accent:#b9a5ff;--text:#e9eaf0;--panel:#16131e;--border:#665387;--hover:#251d35; }
+      :host([data-theme="light"]) { --accent:#6b46c1;--text:#24202e;--panel:#f4f0ff;--border:#c9bce8;--hover:#e9e0fa; }
+      button { display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;
+        border:1px solid var(--border);border-radius:4px;background:var(--panel);color:var(--text);
+        font:600 12px 'Segoe UI',sans-serif;white-space:nowrap;cursor:pointer; }
+      button:hover { background:var(--hover);border-color:var(--accent); }
+      button:focus-visible { outline:2px solid var(--accent);outline-offset:3px; }
+      svg { width:17px;height:17px;stroke:var(--accent);fill:none;stroke-width:1.5; }
+    </style>
+    <button type="button" title="Open profile automation settings (Ctrl+Shift+P)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg>
+      Profile automation
+    </button>`;
+  root.querySelector('button').addEventListener('click', () => ipcRenderer.send('automation:open-settings'));
+  let lastTheme;
+  const syncTheme = () => {
+    const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    host.dataset.theme = theme;
+    if (theme !== lastTheme) {
+      lastTheme = theme;
+      ipcRenderer.send('automation:theme', theme);
+    }
+  };
+  new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  syncTheme();
+
+  const observed = new WeakSet();
+  let scheduled = false;
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => { scheduled = false; mount(); }, 150);
+  };
+  const getRoots = () => {
+    const roots = [];
+    const visit = (doc) => {
+      if (!doc || roots.includes(doc)) return;
+      roots.push(doc);
+      for (const element of doc.querySelectorAll('wujie-app,iframe')) {
+        if (element.shadowRoot) visit(element.shadowRoot);
+        if (element.tagName === 'IFRAME') {
+          try { visit(element.contentDocument); } catch {}
+          if (!observed.has(element)) {
+            observed.add(element);
+            element.addEventListener('load', schedule);
+          }
+        }
+      }
+    };
+    visit(document);
+    return roots;
+  };
+  const mount = () => {
+    for (const doc of getRoots()) {
+      if (!observed.has(doc)) {
+        observed.add(doc);
+        new MutationObserver(schedule).observe(doc, { childList: true, subtree: true });
+      }
+      // Element Plus on the home screen; Lucide/Radix in the connected configurator.
+      const candidates = doc.querySelectorAll(
+        '#theme-toggle, [data-slot="theme-trigger"], [data-slot="theme-toggle"], .el-icon.cursor-pointer.select-none, ' +
+        'svg.lucide-moon, svg.lucide-sun, svg.lucide-sun-moon, ' +
+        '[aria-label*="theme" i], [title*="theme" i], [data-testid="theme-toggle"]'
+      );
+      for (const candidate of candidates) {
+        const control = candidate.closest('button,[role="button"],.el-icon') || candidate;
+        const rect = control.getBoundingClientRect();
+        if (!rect.width || !rect.height || rect.top > 100 || rect.left < 250) continue;
+        if (host.parentNode !== control.parentNode || host.nextSibling !== control) {
+          control.before(host);
+          host.style.display = 'inline-flex';
+        }
+        return;
+      }
+    }
+    // Hide during transitions instead of covering configurator controls.
+    host.style.display = 'none';
+    // attachShadow itself does not emit a DOM mutation; retry while IPI initializes.
+    setTimeout(schedule, 500);
+  };
+  mount();
+});

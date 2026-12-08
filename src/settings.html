@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Profile Automation</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow">IPI Keyboard</p>
+          <h1>Profile automation</h1>
+          <p class="intro">Switch keyboard profiles for your apps, then restore your everyday profile when they no longer match.</p>
+        </div>
+        <label class="switch-row">
+          <input id="enabled" type="checkbox" />
+          <span>Enabled</span>
+        </label>
+      </header>
+
+      <section class="card">
+        <label for="activation-mode">Activate an app profile when</label>
+        <p class="help">Focus mode restores your default profile whenever you Alt+Tab away from the app.</p>
+        <select id="activation-mode">
+          <option value="focused">The app has focus</option>
+          <option value="running">The app is running</option>
+        </select>
+      </section>
+
+      <section class="card">
+        <label for="default-profile">Default profile</label>
+        <p class="help">Used whenever none of the configured app rules currently match.</p>
+        <input id="default-profile" list="profile-options" autocomplete="off" />
+      </section>
+
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <h2>App rules</h2>
+            <p class="help">Rules higher in the list have priority if multiple rules match.</p>
+          </div>
+          <button id="add-rule" class="secondary" type="button">Add rule</button>
+        </div>
+        <div id="rules" class="rules"></div>
+      </section>
+
+      <section class="card compact">
+        <label class="check-row">
+          <input id="launch-at-login" type="checkbox" />
+          <span>
+            <strong>Start with Windows</strong>
+            <small>Launch hidden so profile rules are ready when your apps start.</small>
+          </span>
+        </label>
+        <label class="check-row">
+          <input id="minimize-to-tray" type="checkbox" />
+          <span>
+            <strong>Keep running in the notification area</strong>
+            <small>Closing the window hides it instead of stopping automation.</small>
+          </span>
+        </label>
+      </section>
+
+      <datalist id="process-options"></datalist>
+      <datalist id="profile-options"></datalist>
+
+      <footer>
+        <div id="status" class="status" data-state="idle">Loading automation status…</div>
+        <div class="actions">
+          <button id="refresh" class="secondary" type="button">Test now</button>
+          <button id="save" class="primary" type="button">Save settings</button>
+        </div>
+      </footer>
+    </main>
+
+    <template id="rule-template">
+      <div class="rule">
+        <div class="field">
+          <label>Program / app</label>
+          <input class="process-name" list="process-options" placeholder="Choose program/app" autocomplete="off" aria-label="Program or app executable" />
+          <button class="browse secondary" type="button">Browse for executable…</button>
+        </div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div class="field">
+          <label>Keyboard profile</label>
+          <input class="profile-name" list="profile-options" placeholder="FPS" autocomplete="off" />
+        </div>
+        <button class="remove" type="button" aria-label="Remove rule">×</button>
+      </div>
+    </template>
+
+    <script src="settings.js"></script>
+  </body>
+</html>

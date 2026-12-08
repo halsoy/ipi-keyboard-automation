@@ -1,2 +1,97 @@
-# ipi-keyboard-automation
-Automatic profile switcher and electron wrapper for the IPI web app/interface for their keyboards.
+# IPI Keyboard
+
+A Windows desktop wrapper for the live [IPI keyboard configurator](https://qbz.ipigame.cn/en-us),
+with automatic keyboard profile switching for games, editing software, and other apps.
+It uses Electron's built-in Chromium engine, so it does not depend on Chrome, Edge,
+or the WebView2 runtime.
+
+This is an independent community project, not an official IPI application. IPI's
+website and firmware belong to their respective owners; they are not bundled here.
+
+## Install and connect
+
+Download the installer or portable executable from this repository's **Releases** page.
+Windows may display a SmartScreen warning because these builds are not code-signed.
+Internet access is required: the wrapper loads IPI's current website on every launch,
+so IPI's web updates remain available without rebuilding this wrapper.
+
+On first launch, click **Initialize device** and choose the IPI keyboard in the native
+device picker. The app retains that authorization in its persistent Electron profile.
+The configurator's regular remapping, lighting, profile and magnetic-switch controls
+remain available. Hardware support depends on IPI's website; this wrapper was tested
+with a QBZ75.
+
+## Development
+
+```powershell
+npm ci
+npm start
+```
+
+## Build Windows apps
+
+```powershell
+npm run dist
+```
+
+The installer and portable executable are written to `release`.
+The icon assets are committed; regenerate them after editing `src/assets/icon.svg`
+with `npm run build:icon`.
+
+```powershell
+npm run test:automation
+npm run test:ui
+```
+
+The GitHub Actions build creates Windows executables for pushes and manual runs.
+Pushing a version tag such as `v1.4.0` also creates a GitHub Release with downloads.
+
+## Security model
+
+- The remote page has no Node.js or local filesystem access.
+- Chromium renderer sandboxing and context isolation remain enabled.
+- HID and USB access is allowed only for `https://qbz.ipigame.cn`.
+- A device is remembered only after the user selects it in the native picker.
+- Navigation away from the trusted IPI origin opens in the normal system browser.
+
+Saved device permissions can be cleared by removing `device-grants.json` from the
+Electron user-data directory for this app.
+
+## Profile automation
+
+Click **Profile automation** immediately to the left of IPI's light/dark control, press
+**Ctrl+Shift+P** (or **Ctrl+,**, meaning Control plus comma), or open
+**IPI Keyboard → Profile automation settings**, to map Windows executables to
+onboard keyboard profile names. In the default focus mode, it applies the first rule
+matching the foreground Windows app and restores the configured default profile when
+you Alt+Tab away. You can alternatively keep the original process-running mode.
+Focus changes are observed by one persistent, hidden watcher and settled briefly before
+switching, avoiding repeated process launches and transient overlay-driven profile writes.
+
+The configurator must be connected to the keyboard and its left sidebar must remain
+expanded so the wrapper can use IPI's own profile selector. Closing the main window can
+leave the watcher running in the Windows notification area. Starting it with Windows is
+optional.
+
+Select a currently running executable, type its name, or use **Browse for executable…**
+to choose an installed `.exe` even when it is not running. Browsing stores its filename,
+not its full path; programs with the same executable name will match the same rule.
+Select the app's actual process, which may differ from its launcher.
+
+The launcher and automation window follow IPI's light/dark mode, including changes made
+while settings is open. Existing shortcuts and notification-area menu access remain available.
+
+The wrapper uses IPI's own profile selector to switch profiles. A future IPI redesign
+may require an update to that integration. If automation stops matching the selector,
+the regular configurator can still be used manually.
+
+## Privacy and sharing
+
+Process names are checked locally. The wrapper adds no telemetry and does not upload
+your process list or rules. IPI's live site retains its own network behavior and policies.
+Device permissions and rules are stored in Electron's user-data directory, outside this
+repository. Do not upload that directory when sharing a build.
+
+## License
+
+The wrapper's source code and original icon are provided under the MIT license.

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+.cache/
+*.log
+*-smoke.png
+diagnostic.png
+*.tmp

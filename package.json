@@ -1,0 +1,46 @@
+{
+  "name": "ipi-keyboard",
+  "version": "1.4.0",
+  "description": "A secure desktop wrapper for the IPI keyboard configurator",
+  "main": "src/main.js",
+  "author": "Chris",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test:automation": "electron test/automation-smoke.js",
+    "test:ui": "electron test/ui-smoke.js",
+    "build:icon": "electron scripts/build-icon.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^44.5.1",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "no.chris.ipikeyboard",
+    "productName": "IPI Keyboard",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "src/assets/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
