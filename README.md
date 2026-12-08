@@ -44,7 +44,9 @@ npm run test:ui
 ```
 
 The GitHub Actions build creates Windows executables for pushes and manual runs.
-Pushing a version tag such as `v1.4.0` also creates a GitHub Release with downloads.
+A push to `main` publishes a GitHub Release when the package version has no release
+yet. Version tags such as `v1.4.0` can also publish releases; existing releases are
+left unchanged.
 
 ## Security model
 
