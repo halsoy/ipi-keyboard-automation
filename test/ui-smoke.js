@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
       <wujie-app></wujie-app><script>
       setTimeout(()=>{
         const root=document.querySelector('wujie-app').attachShadow({mode:'open'});
-        root.innerHTML='<div style="height:50px;display:flex;justify-content:flex-end;align-items:center;gap:16px;padding:0 28px;border-bottom:1px solid #333"><button id="theme-toggle" style="width:28px;height:28px">☾</button><span>Language</span><span>Settings</span></div>';
+        root.innerHTML='<div style="height:50px;display:flex;justify-content:flex-end;align-items:center;padding:0 28px;border-bottom:1px solid #333"><div style="display:flex;align-items:center;margin-left:auto"><div class="aspect-square" style="width:36px;height:36px;display:flex;align-items:center;justify-content:center"><button id="theme-toggle" style="width:32px;height:32px;flex-shrink:0">☾</button></div><div class="aspect-square" style="width:36px;height:36px;display:flex;align-items:center;justify-content:center"><button style="width:32px;height:32px">文</button></div></div><button style="width:32px;height:32px">⚙</button></div>';
       },100);
       </script></body></html>`,
     { headers: { 'content-type': 'text/html' } }
@@ -42,12 +42,17 @@ app.whenReady().then(async () => {
     const host = doc.querySelector('#ipi-wrapper-launcher');
     const rect = host.getBoundingClientRect();
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, width: rect.width,
-      nextIsTheme: host.nextElementSibling.matches('#theme-toggle'),
+      nextIsTheme: Boolean(host.nextElementSibling.querySelector('#theme-toggle')),
+      noOverlap: [...doc.querySelectorAll('button')].every(button=>{
+        const box=button.getBoundingClientRect();
+        return rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom;
+      }),
       noLocalApi: !window.automationAPI && typeof require === 'undefined' };
   })()`);
   assert.ok(launcher.width > 100);
   assert.equal(launcher.noLocalApi, true);
   assert.equal(launcher.nextIsTheme, true);
+  assert.equal(launcher.noOverlap, true, 'Launcher must not overlap IPI header controls');
   assert.ok(launcher.y < 60);
   // DevTools can reach our closed shadow root without exposing it to IPI scripts.
   configurator.webContents.debugger.attach('1.3');

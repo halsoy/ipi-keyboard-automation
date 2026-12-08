@@ -80,8 +80,19 @@ window.addEventListener('DOMContentLoaded', () => {
         const control = candidate.closest('button,[role="button"],.el-icon') || candidate;
         const rect = control.getBoundingClientRect();
         if (!rect.width || !rect.height || rect.top > 100 || rect.left < 250) continue;
-        if (host.parentNode !== control.parentNode || host.nextSibling !== control) {
-          control.before(host);
+        // The connected view puts each icon inside a fixed 36px square. Insert
+        // beside that wrapper, not inside it, so flex layout reserves our width.
+        let anchor = control;
+        while (anchor.parentElement) {
+          const parent = anchor.parentElement;
+          const box = parent.getBoundingClientRect();
+          const siblings = [...parent.children].filter(element => element !== host);
+          if (siblings.length !== 1 || box.width > 64 || box.height > 64 ||
+            !parent.classList.contains('aspect-square')) break;
+          anchor = parent;
+        }
+        if (host.parentNode !== anchor.parentNode || host.nextSibling !== anchor) {
+          anchor.before(host);
           host.style.display = 'inline-flex';
         }
         return;
