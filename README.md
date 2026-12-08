@@ -1,16 +1,29 @@
-# IPI Keyboard
+# IPI Keyboard Software for Windows — Automatic Profile Switching
 
-A Windows desktop wrapper for the live [IPI keyboard configurator](https://qbz.ipigame.cn/en-us),
-with automatic keyboard profile switching for games, editing software, and other apps.
-It uses Electron's built-in Chromium engine, so it does not depend on Chrome, Edge,
-or the WebView2 runtime.
+An unofficial Windows desktop app for IPI keyboards, tested with the **IPI QBZ75**.
+Automatically switch keyboard profiles when games, editing software, or other apps
+gain focus, and restore your normal profile when you switch away.
+
+**[Download the Windows installer or portable app](https://github.com/halsoy/ipi-keyboard-automation/releases/latest)**
+
+The app wraps the live [IPI keyboard configurator](https://qbz.ipigame.cn/en-us),
+keeping IPI's key remapping, RGB lighting, magnetic-switch settings, and onboard
+profile controls available alongside automatic app-based profile switching.
+It includes its own Chromium engine through Electron, so you do not need to install
+Chrome, Edge, or the WebView2 runtime to use it.
+
+- Switch profiles when an app **has focus** or **is running**.
+- Return to your default keyboard profile when the app no longer matches.
+- Choose running apps or browse for an installed executable.
+- Keep automation running in the Windows notification area.
+- Use IPI's current web interface, with matching light/dark mode.
 
 This is an independent community project, not an official IPI application. IPI's
 website and firmware belong to their respective owners; they are not bundled here.
 
 ## Install and connect
 
-Download the installer or portable executable from this repository's **Releases** page.
+Download the installer or portable executable from the [latest release](https://github.com/halsoy/ipi-keyboard-automation/releases/latest).
 Windows may display a SmartScreen warning because these builds are not code-signed.
 Internet access is required: the wrapper loads IPI's current website on every launch,
 so IPI's web updates remain available without rebuilding this wrapper.
@@ -33,6 +46,28 @@ focus or is running, set your default keyboard profile, and add rules pairing ap
 with profiles. Use **Browse for executable…** to choose an app that is not running.
 
 ![Profile automation window opened from the top-right button, showing app rules and profile settings](docs/screenshots/profile-automation.png)
+
+## Common questions
+
+**Is this the official IPI keyboard software?**
+This is a community desktop wrapper with added profile automation. It loads IPI's
+official web configurator; it is not made or endorsed by IPI.
+
+**Does it work with Firefox as my default browser?**
+Yes. The desktop app includes the Chromium engine needed for WebHID/WebUSB device
+access, so you can keep Firefox as your regular browser.
+
+**Can I switch profiles for apps other than games?**
+Yes. Rules match Windows executable names, so you can use separate profiles for
+video editors, design software, or other programs as well as games.
+
+**Does it require internet access, and will it receive IPI web updates?**
+Internet access is required. It loads IPI's live web app rather than bundling a
+frozen copy. Reload or restart to load available changes from IPI.
+
+**Which IPI keyboards are supported?**
+The wrapper has been tested with a QBZ75. Other models depend on compatibility
+with IPI's web configurator and have not been verified here.
 
 ## Development
 
