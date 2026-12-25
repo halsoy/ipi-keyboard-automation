@@ -22,6 +22,7 @@ const {
   listRunningProcesses
 } = require('./automation');
 const { createMouseWindow } = require('./mouse-window');
+const { ensureDevicePage, initializeDevicePage } = require('./device-page');
 
 const CONFIGURATOR_URL = process.env.IPI_WRAPPER_URL || 'https://qbz.ipigame.cn/en-us';
 const TRUSTED_ORIGINS = new Set(['https://qbz.ipigame.cn']);
@@ -259,6 +260,7 @@ function createWindow() {
   registerMainWindowShortcuts(mainWindow);
   mainWindow.webContents.on('did-finish-load', () => {
     if (automation) automation.appliedProfile = '';
+    void initializeDevicePage(mainWindow?.webContents, 'keyboard').catch(error=>console.warn('Keyboard initialization:',error.message));
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -491,7 +493,11 @@ function ensureMouseWindow() {
       }
     },
     keepInTray: () => !isQuitting && automation?.config.minimizeToTray,
-    onReady: () => { mouseStorageSeed = null; if (mouseAutomation) mouseAutomation.appliedProfile = ''; },
+    onReady: () => {
+      mouseStorageSeed = null;
+      if (mouseAutomation) mouseAutomation.appliedProfile = '';
+      void initializeDevicePage(mouseWindow?.webContents, 'mouse').catch(error=>console.warn('Mouse initialization:',error.message));
+    },
     onClosed: () => { mouseWindow = undefined; },
     onSettings: () => createSettingsWindow('mouse')
   });
@@ -714,9 +720,12 @@ function registerAutomationIpc() {
     return automationState();
   });
   ipcMain.handle('automation:get-processes', event => fromSettings(event) ? listRunningProcesses() : []);
-  ipcMain.handle('automation:get-profiles', event => {
+  ipcMain.handle('automation:get-profiles', async event => {
     if (!fromSettings(event)) return [];
-    return activeSettingsDevice === 'mouse' ? listMouseProfiles(mouseWindow?.webContents) : listProfiles(mainWindow?.webContents);
+    const device = activeSettingsDevice;
+    const contents = device === 'mouse' ? mouseWindow?.webContents : mainWindow?.webContents;
+    if (!(await ensureDevicePage(contents, device)).ok) return [];
+    return device === 'mouse' ? listMouseProfiles(contents) : listProfiles(contents);
   });
   ipcMain.handle('automation:save', (event, config) => {
     if (!fromSettings(event)) return null;

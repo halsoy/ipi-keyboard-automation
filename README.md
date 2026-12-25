@@ -46,6 +46,12 @@ with a QBZ75.
 4. Use **Keyboard settings** / **Mouse settings**, **Ctrl+1** / **Ctrl+2**, or the tray
    menu to move between them. Both configurators remain loaded while hidden.
 
+When a window starts on IPI's device list, the wrapper opens its matching connected
+device card automatically. Automation also recovers if that window returns to the
+list: connected USB hardware alone does not mount the profile selector. If several
+devices of the same type are connected, choose the intended card manually rather
+than having the wrapper guess.
+
 The keyboard keeps switching profiles while you edit mouse DPI or haptics, and mouse
 automation keeps working while you edit the keyboard. Start-with-Windows and
 keep-running-in-tray are shared app preferences. The installed app name remains

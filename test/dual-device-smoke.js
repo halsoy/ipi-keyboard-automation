@@ -23,7 +23,11 @@ function fixture(device) {
   const profiles=device==='mouse'?['M Normal','M FPS','M Edit']:['K Normal','K FPS'];
   return `<!doctype html><html class="dark"><body><div id="host"></div><script>
     localStorage.setItem('window-device',${JSON.stringify(device)});
-    const profiles=${JSON.stringify(profiles)},host=document.querySelector('#host');
+    const profiles=${JSON.stringify(profiles)};
+    let host=document.querySelector('#host');
+    window.openedKinds=[];window.wrongDeviceSelections=0;
+    const resetHost=()=>{const next=document.createElement('div');next.id='host';host.replaceWith(next);host=next;};
+    const renderDeviceControls=()=>{resetHost();
     ${device==='mouse' ? `
       host.innerHTML='<aside class="left-menu-bar"><ul class="el-menu"></ul></aside><main id="haptic">Haptic settings</main>';
       const menu=host.querySelector('ul');
@@ -35,12 +39,22 @@ function fixture(device) {
     ` : `
       const root=host.attachShadow({mode:'open'});root.innerHTML='<button data-slot="profile-trigger">K Normal</button><div id="menu" hidden></div>';
       const trigger=root.querySelector('button'),menu=root.querySelector('#menu');
+      if(window.profileOnOpen)trigger.textContent=window.profileOnOpen;
       trigger.addEventListener('click',()=>{menu.hidden=!menu.hidden;if(menu.hidden)return;
         menu.replaceChildren(...profiles.map(name=>{const row=document.createElement('div');row.className='group flex hover:cursor-pointer';
           const span=document.createElement('span');span.textContent=name;row.append(span);
           row.addEventListener('click',()=>{trigger.textContent=name;menu.hidden=true});return row}));
       });
     `}
+    };
+    window.showHub=()=>{resetHost();
+      for(const [kind,offline] of [['keyboard',false],['mouse',false],['mouse',true]]) {
+        const card=document.createElement('div');card.className='el-card cursor-pointer'+(offline?' opacity-60':'');card.style.cssText='width:200px;height:100px';
+        const image=document.createElement('img');if(kind==='keyboard')image.className='w-auto';card.append(image);
+        card.addEventListener('click',()=>{window.openedKinds.push(kind);if(kind===${JSON.stringify(device)})renderDeviceControls();else window.wrongDeviceSelections++});
+        host.append(card);
+      }
+    };window.showHub();
   </script></body></html>`;
 }
 
@@ -84,12 +98,14 @@ app.whenReady().then(async()=>{
   assert.equal(permissionChecks.keyboard(request(savedMouse)),false,'Explicit keyboard assignment must narrow only that window');
   assert.equal(permissionChecks.mouse(request(savedMouse)),true);
   assert.equal(permissionChecks.mouse(request(savedKeyboard)),false,'Explicit mouse assignment must narrow only that window');
-  await until(async()=>!mouse.webContents.isLoading()&&await mouse.webContents.executeJavaScript('Boolean(document.querySelector(".left-menu-bar"))'));
+  await until(async()=>!mouse.webContents.isLoading()&&await mouse.webContents.executeJavaScript('Boolean(document.querySelector(".left-menu-bar,.el-card"))'));
   assert.notEqual(keyboard.webContents.session,mouse.webContents.session);
   assert.equal(await keyboard.webContents.executeJavaScript('localStorage.getItem("window-device")'),'keyboard');
   assert.equal(await mouse.webContents.executeJavaScript('localStorage.getItem("window-device")'),'mouse');
   assert.equal(await mouse.webContents.executeJavaScript('localStorage.getItem("legacy-mouse-profile")'),'Saved mouse profile');
   assert.deepEqual(await api('window.automationAPI.getProfiles()'),['M Normal','M FPS','M Edit']);
+  assert.equal(await mouse.webContents.executeJavaScript('window.wrongDeviceSelections'),0);
+  assert.equal(await keyboard.webContents.executeJavaScript('window.wrongDeviceSelections'),0);
   await api(`window.automationAPI.save({enabled:false,activationMode:'focused',defaultProfile:'M Normal',rules:[],launchAtLogin:false,minimizeToTray:true})`);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory,'automation.json'),'utf8')).rules,legacy.rules);
 
@@ -109,6 +125,9 @@ app.whenReady().then(async()=>{
   assert.equal(await keyboard.webContents.executeJavaScript('document.querySelector("#host").shadowRoot.querySelector("button").textContent'),'K Normal');
   focus='firefox.exe';await Promise.all(engines.map(engine=>engine.tick()));
   assert.equal(engines[0].appliedProfile,'K Normal');assert.equal(engines[1].appliedProfile,'M Normal');
+  await keyboard.webContents.executeJavaScript('window.profileOnOpen="K FPS";window.showHub()');
+  await engines[0].tick();
+  assert.equal(await keyboard.webContents.executeJavaScript('document.querySelector("#host").shadowRoot.querySelector("button").textContent'),'K Normal','Must reopen the keyboard card and restore the cached default while mouse stays open');
   const mouseControl=engines[1].getWebContents;engines[1].getWebContents=()=>null;engines[1].appliedProfile='';
   focus='game.exe';await Promise.all(engines.map(engine=>engine.tick()));
   assert.equal(engines[0].appliedProfile,'K FPS','Mouse disconnect must not block keyboard');

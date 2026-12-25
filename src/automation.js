@@ -4,6 +4,7 @@ const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { switchMouseProfile, listMouseProfiles } = require('./mouse-profiles');
+const { ensureDevicePage } = require('./device-page');
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -491,6 +492,15 @@ class ProfileAutomation {
         this.setStatus('waiting', 'Choose a default profile for the mouse before enabling automation.');
         return;
       }
+
+      const page = await ensureDevicePage(this.getWebContents(), this.device);
+      if (revision !== this.revision || !this.config.enabled) return;
+      if (!page.ok) {
+        this.appliedProfile = '';
+        this.setStatus('waiting', page.reason, { profile: desired });
+        return;
+      }
+      if (page.opened) this.appliedProfile = '';
 
       if (desired !== this.desiredProfile) {
         this.desiredProfile = desired;
