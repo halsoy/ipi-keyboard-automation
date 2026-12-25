@@ -1,8 +1,9 @@
-# IPI Keyboard Software for Windows — Automatic Profile Switching
+# IPI Keyboard & Mouse Software for Windows — Automatic Profile Switching
 
-An unofficial Windows desktop app for IPI keyboards, tested with the **IPI QBZ75**.
-Automatically switch keyboard profiles when games, editing software, or other apps
-gain focus, and restore your normal profile when you switch away.
+An unofficial Windows desktop app for IPI keyboards and mice, including the **IPI QBZ75**
+keyboard and **IPI Hazi II X** mouse configurators. Automatically switch each device's
+profile independently when games, editing software, or other apps gain focus, and
+restore its normal profile when you switch away.
 
 **[Download the Windows installer or portable app](https://github.com/halsoy/ipi-keyboard-automation/releases/latest)**
 
@@ -12,7 +13,8 @@ profile controls available alongside automatic app-based profile switching.
 It includes its own Chromium engine through Electron, so you do not need to install
 Chrome, Edge, or the WebView2 runtime to use it.
 
-- Switch profiles when an app **has focus** or **is running**.
+- Give the keyboard and mouse separate rules, defaults and enabled states.
+- Switch profiles when an app **has focus** or **is running**, independently per device.
 - Return to your default keyboard profile when the app no longer matches.
 - Choose running apps or browse for an installed executable.
 - Keep automation running in the Windows notification area.
@@ -33,6 +35,43 @@ device picker. The app retains that authorization in its persistent Electron pro
 The configurator's regular remapping, lighting, profile and magnetic-switch controls
 remain available. Hardware support depends on IPI's website; this wrapper was tested
 with a QBZ75.
+
+## Keyboard and mouse together
+
+1. Connect the keyboard in the **IPI Keyboard** window.
+2. Click **Mouse settings** beside **Profile automation**, or use **Ctrl+2**, to open
+   the separate **IPI Mouse — Hazi II X** window. Initialize the mouse there.
+3. Open **Profile automation** and choose the **Keyboard** or **Mouse** tab. Give each
+   device its own default profile, app rules, activation mode and enabled state.
+4. Use **Keyboard settings** / **Mouse settings**, **Ctrl+1** / **Ctrl+2**, or the tray
+   menu to move between them. Both configurators remain loaded while hidden.
+
+The keyboard keeps switching profiles while you edit mouse DPI or haptics, and mouse
+automation keeps working while you edit the keyboard. Start-with-Windows and
+keep-running-in-tray are shared app preferences. The installed app name remains
+**IPI Keyboard** so existing installations and keyboard automation settings upgrade
+in place.
+
+Use the wrapper's device buttons to keep both connections alive. IPI's own device
+picker can still replace the device inside a single window; the wrapper buttons open
+the other device's persistent window instead.
+
+Select each device once in its own native picker after upgrading. Device permissions
+are scoped to the Keyboard or Mouse window to prevent both pages from automatically
+opening the same paired hardware.
+
+Existing keyboard rules are retained in `automation.json`. Mouse automation starts
+disabled with no assumed profile names and is saved separately in `automation-mouse.json`.
+The first Mouse window copies missing browser-saved data from the old shared session
+once, then uses its own persistent browser session. Existing mouse-session values are
+not overwritten. Native HID/USB device grants remain in the existing grant store.
+
+Mouse profiles use the exact names shown in IPI's left sidebar. IPI may ask for
+confirmation when leaving an onboard mouse profile for a software profile; complete
+that prompt in the Mouse window. Automation pauses at the prompt and never answers it
+automatically. Mouse hardware support depends on IPI's current configurator and firmware.
+Independent switching, migration and window isolation are covered by simulated-device
+tests; the new Hazi II X integration still needs a first hardware check on that mouse.
 
 ## Screenshots
 
@@ -65,9 +104,10 @@ video editors, design software, or other programs as well as games.
 Internet access is required. It loads IPI's live web app rather than bundling a
 frozen copy. Reload or restart to load available changes from IPI.
 
-**Which IPI keyboards are supported?**
-The wrapper has been tested with a QBZ75. Other models depend on compatibility
-with IPI's web configurator and have not been verified here.
+**Which IPI devices are supported?**
+Keyboard support has been tested with a QBZ75. The independent mouse configurator
+targets the Hazi II X using IPI's own mouse interface. Other models depend on IPI's
+web configurator and have not been verified here.
 
 ## Development
 
@@ -89,6 +129,7 @@ with `npm run build:icon`.
 ```powershell
 npm run test:automation
 npm run test:ui
+npm run test:devices
 ```
 
 The GitHub Actions build creates Windows executables for pushes and manual runs.

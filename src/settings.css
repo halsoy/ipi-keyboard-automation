@@ -45,6 +45,10 @@ body {
 }
 
 main { max-width: 900px; margin: 0 auto; padding: 36px; }
+.device-tabs { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.device-tabs .selected { color: var(--accent); border-color: var(--accent); background: var(--tint); }
+#open-device { margin-left: auto; }
+.device-help { line-height: 1.5; }
 
 header, .section-heading, footer, .rule, .check-row, .switch-row {
   display: flex;

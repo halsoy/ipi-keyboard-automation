@@ -3,6 +3,7 @@
 const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { switchMouseProfile, listMouseProfiles } = require('./mouse-profiles');
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -23,7 +24,7 @@ function cleanText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function normalizeConfig(value = {}) {
+function normalizeConfig(value = {}, defaults = DEFAULT_CONFIG) {
   const rules = Array.isArray(value.rules)
     ? value.rules
         .map((rule) => ({
@@ -31,7 +32,7 @@ function normalizeConfig(value = {}) {
           profile: cleanText(rule?.profile)
         }))
         .filter((rule) => rule.processName && rule.profile)
-    : DEFAULT_CONFIG.rules.map((rule) => ({ ...rule }));
+    : defaults.rules.map((rule) => ({ ...rule }));
 
   const requestedInterval = Number(value.pollIntervalMs);
   const pollIntervalMs = Number.isFinite(requestedInterval)
@@ -41,7 +42,7 @@ function normalizeConfig(value = {}) {
   return {
     enabled: value.enabled === true,
     activationMode: value.activationMode === 'running' ? 'running' : 'focused',
-    defaultProfile: cleanText(value.defaultProfile) || DEFAULT_CONFIG.defaultProfile,
+    defaultProfile: cleanText(value.defaultProfile) || defaults.defaultProfile,
     rules,
     pollIntervalMs,
     launchAtLogin: value.launchAtLogin === true,
@@ -103,6 +104,7 @@ class ForegroundProcessWatcher {
     this.buffer = '';
     this.settleTimer = null;
     this.stopping = false;
+    this.ready = false;
   }
 
   start() {
@@ -171,7 +173,8 @@ while ($true) {
     if (this.settleTimer) clearTimeout(this.settleTimer);
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null;
-      if (this.current === this.pending) return;
+      if (this.ready && this.current === this.pending) return;
+      this.ready = true;
       this.current = this.pending;
       this.onChange(this.current);
     }, this.settleMs);
@@ -186,6 +189,7 @@ while ($true) {
     this.current = '';
     this.pending = '';
     this.buffer = '';
+    this.ready = false;
   }
 }
 
@@ -370,14 +374,19 @@ async function listProfiles(webContents) {
 }
 
 class ProfileAutomation {
-  constructor({ userDataPath, getWebContents, onStatus = () => {} }) {
-    this.configPath = path.join(userDataPath, 'automation.json');
+  constructor({ userDataPath, getWebContents, onStatus = () => {}, device = 'keyboard', getForegroundProcess = null, switchProfile = null }) {
+    this.device = device === 'mouse' ? 'mouse' : 'keyboard';
+    this.defaults = this.device === 'mouse' ? { ...DEFAULT_CONFIG, defaultProfile: '', rules: [] } : DEFAULT_CONFIG;
+    this.configPath = path.join(userDataPath, this.device === 'mouse' ? 'automation-mouse.json' : 'automation.json');
     this.getWebContents = getWebContents;
+    this.getForegroundProcess = getForegroundProcess;
+    this.switchProfile = switchProfile || (this.device === 'mouse' ? switchMouseProfile : switchProfileByName);
     this.onStatus = onStatus;
     this.config = this.readConfig();
     this.timer = null;
     this.focusWatcher = null;
     this.tickRunning = false;
+    this.revision = 0;
     this.desiredProfile = '';
     this.appliedProfile = '';
     this.lastStatus = { state: 'idle', message: 'Automation is off.' };
@@ -385,15 +394,15 @@ class ProfileAutomation {
 
   readConfig() {
     try {
-      return normalizeConfig(JSON.parse(fs.readFileSync(this.configPath, 'utf8')));
+      return normalizeConfig(JSON.parse(fs.readFileSync(this.configPath, 'utf8')), this.defaults);
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn('Could not read automation settings:', error);
-      return normalizeConfig(DEFAULT_CONFIG);
+      return normalizeConfig(this.defaults, this.defaults);
     }
   }
 
   saveConfig(nextConfig) {
-    this.config = normalizeConfig(nextConfig);
+    this.config = normalizeConfig(nextConfig, this.defaults);
     fs.mkdirSync(path.dirname(this.configPath), { recursive: true });
     const temporaryPath = `${this.configPath}.tmp`;
     fs.writeFileSync(temporaryPath, JSON.stringify(this.config, null, 2), 'utf8');
@@ -428,6 +437,7 @@ class ProfileAutomation {
   }
 
   restart() {
+    this.revision += 1;
     this.stop();
     if (!this.config.enabled) {
       this.setStatus('idle', 'Automation is off.');
@@ -440,7 +450,7 @@ class ProfileAutomation {
         ? 'Watching which app has focus.'
         : 'Watching for configured apps.'
     );
-    if (this.config.activationMode === 'focused') {
+    if (this.config.activationMode === 'focused' && !this.getForegroundProcess) {
       this.focusWatcher = new ForegroundProcessWatcher({
         onChange: () => void this.tick(),
         onError: (error) => this.setStatus('error', error.message)
@@ -455,24 +465,32 @@ class ProfileAutomation {
   async tick() {
     if (this.tickRunning || !this.config.enabled) return;
     this.tickRunning = true;
+    const revision = this.revision;
 
     try {
       let activeRule;
       let foregroundProcess = '';
       if (this.config.activationMode === 'focused') {
-        foregroundProcess = this.focusWatcher?.current || '';
+        const focused = this.getForegroundProcess ? this.getForegroundProcess() : this.focusWatcher?.current;
+        if (focused === null || focused === undefined) return;
+        foregroundProcess = focused;
         const foregroundLower = path.win32.basename(foregroundProcess).toLocaleLowerCase();
         activeRule = this.config.rules.find(
           (rule) => path.win32.basename(rule.processName).toLocaleLowerCase() === foregroundLower
         );
       } else {
         const running = await listRunningProcesses();
+        if (revision !== this.revision || !this.config.enabled) return;
         const runningLower = new Set(running.map((name) => name.toLocaleLowerCase()));
         activeRule = this.config.rules.find((rule) =>
           runningLower.has(path.win32.basename(rule.processName).toLocaleLowerCase())
         );
       }
       const desired = activeRule?.profile || this.config.defaultProfile;
+      if (!desired) {
+        this.setStatus('waiting', 'Choose a default profile for the mouse before enabling automation.');
+        return;
+      }
 
       if (desired !== this.desiredProfile) {
         this.desiredProfile = desired;
@@ -481,7 +499,11 @@ class ProfileAutomation {
 
       if (this.appliedProfile === desired) return;
 
-      const result = await switchProfileByName(this.getWebContents(), desired);
+      const result = await this.switchProfile(this.getWebContents(), desired);
+      if (revision !== this.revision || !this.config.enabled) {
+        this.appliedProfile = '';
+        return;
+      }
       if (result.ok) {
         this.appliedProfile = desired;
         const source = activeRule ? activeRule.processName : 'default';
@@ -502,6 +524,7 @@ class ProfileAutomation {
       this.setStatus('error', error instanceof Error ? error.message : String(error));
     } finally {
       this.tickRunning = false;
+      if (revision !== this.revision && this.config.enabled) void this.tick();
     }
   }
 }
@@ -512,6 +535,7 @@ module.exports = {
   ProfileAutomation,
   listForegroundProcess,
   listProfiles,
+  listMouseProfiles,
   listRunningProcesses,
   normalizeConfig,
   switchProfileByName

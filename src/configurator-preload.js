@@ -2,13 +2,30 @@
 
 const { ipcRenderer } = require('electron');
 
+// Copy the old shared session's browser-saved mouse profiles once, before IPI runs.
+// Keep device permissions in the existing main-process grant store.
+if (process.argv.includes('--ipi-device=mouse') && window.top === window && location.origin === 'https://qbz.ipigame.cn') {
+  try {
+    if (!localStorage.getItem('ipi-wrapper-mouse-storage-v1')) {
+      const seed = ipcRenderer.sendSync('automation:bootstrap-storage');
+      if (seed && typeof seed === 'object') {
+        for (const [key, value] of Object.entries(seed)) {
+          if (typeof value === 'string' && localStorage.getItem(key) === null) localStorage.setItem(key, value);
+        }
+        localStorage.setItem('ipi-wrapper-mouse-storage-v1', '1');
+      }
+    }
+  } catch (error) { console.warn('Could not migrate previous mouse settings:', error.message); }
+}
+
 // Keep the launcher in the isolated preload; expose no local APIs to IPI scripts.
 window.addEventListener('DOMContentLoaded', () => {
   if (window.top !== window || location.origin !== 'https://qbz.ipigame.cn') return;
+  const device = process.argv.includes('--ipi-device=mouse') ? 'mouse' : 'keyboard';
 
   const host = document.createElement('span');
   host.id = 'ipi-wrapper-launcher';
-  host.style.cssText = 'display:none;align-items:center;flex-shrink:0;margin-right:12px;';
+  host.style.cssText = 'display:none;align-items:center;gap:6px;flex-shrink:0;margin-right:12px;';
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `
     <style>
@@ -21,11 +38,13 @@ window.addEventListener('DOMContentLoaded', () => {
       button:focus-visible { outline:2px solid var(--accent);outline-offset:3px; }
       svg { width:17px;height:17px;stroke:var(--accent);fill:none;stroke-width:1.5; }
     </style>
-    <button type="button" title="Open profile automation settings (Ctrl+Shift+P)">
+    <button id="show-other-device" type="button" title="Keep this device connected while opening the other configurator">${device === 'mouse' ? 'Keyboard settings' : 'Mouse settings'}</button>
+    <button id="open-automation" type="button" title="Open profile automation settings (Ctrl+Shift+P)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg>
       Profile automation
     </button>`;
-  root.querySelector('button').addEventListener('click', () => ipcRenderer.send('automation:open-settings'));
+  root.querySelector('#open-automation').addEventListener('click', () => ipcRenderer.send('automation:open-settings'));
+  root.querySelector('#show-other-device').addEventListener('click', () => ipcRenderer.send('automation:show-device', device === 'mouse' ? 'keyboard' : 'mouse'));
   let lastTheme;
   const syncTheme = () => {
     const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';

@@ -4,6 +4,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('automationAPI', {
   getState: () => ipcRenderer.invoke('automation:get-state'),
+  selectDevice: device => ipcRenderer.invoke('automation:select-device', device),
+  showDevice: device => ipcRenderer.send('automation:show-device', device),
+  onDevice: callback => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('automation:device', listener);
+    return () => ipcRenderer.removeListener('automation:device', listener);
+  },
   save: (config) => ipcRenderer.invoke('automation:save', config),
   getProcesses: () => ipcRenderer.invoke('automation:get-processes'),
   getProfiles: () => ipcRenderer.invoke('automation:get-profiles'),

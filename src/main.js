@@ -16,9 +16,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   ProfileAutomation,
+  ForegroundProcessWatcher,
   listProfiles,
+  listMouseProfiles,
   listRunningProcesses
 } = require('./automation');
+const { createMouseWindow } = require('./mouse-window');
 
 const CONFIGURATOR_URL = process.env.IPI_WRAPPER_URL || 'https://qbz.ipigame.cn/en-us';
 const TRUSTED_ORIGINS = new Set(['https://qbz.ipigame.cn']);
@@ -27,14 +30,24 @@ const IS_SMOKE_TEST = process.env.IPI_WRAPPER_SMOKE_TEST === '1';
 const IS_DIAGNOSTIC = process.env.IPI_WRAPPER_DIAGNOSTIC === '1';
 const IS_LIVE_DIAGNOSTIC = process.env.IPI_WRAPPER_LIVE_DIAGNOSTIC === '1';
 const IS_SETTINGS_SMOKE_TEST = process.env.IPI_SETTINGS_SMOKE_TEST === '1';
+const IS_INTEGRATION_TEST = process.env.IPI_DUAL_DEVICE_TEST === '1';
 
 let mainWindow;
+let mouseWindow;
 let settingsWindow;
 let tray;
 let automation;
+let mouseAutomation;
+let focusWatcher;
+let activeSettingsDevice = 'keyboard';
+let mouseStorageSeed = null;
+const configuredSessions = new WeakSet();
+const sessionWindows = new WeakMap();
+const sessionDeviceKinds = new WeakMap();
 let isQuitting = false;
 let trayNoticeShown = false;
 let deviceGrants = [];
+let deviceAssignments = { keyboard: [], mouse: [] };
 let currentTheme = 'dark';
 const APP_ICON = path.join(__dirname, 'assets', 'icon.ico');
 
@@ -50,12 +63,17 @@ function readGrants() {
     if (error.code !== 'ENOENT') console.warn('Could not read saved device permissions:', error);
     deviceGrants = [];
   }
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'device-assignments.json'), 'utf8'));
+    deviceAssignments = { keyboard: Array.isArray(data.keyboard) ? data.keyboard : [], mouse: Array.isArray(data.mouse) ? data.mouse : [] };
+  } catch { deviceAssignments = { keyboard: [], mouse: [] }; }
 }
 
 function writeGrants() {
   try {
     fs.mkdirSync(path.dirname(grantsFile()), { recursive: true });
     fs.writeFileSync(grantsFile(), JSON.stringify(deviceGrants, null, 2), 'utf8');
+    fs.writeFileSync(path.join(app.getPath('userData'), 'device-assignments.json'), JSON.stringify(deviceAssignments, null, 2), 'utf8');
   } catch (error) {
     console.warn('Could not save device permissions:', error);
   }
@@ -91,12 +109,13 @@ function sameDevice(left, right) {
   );
 }
 
-function rememberDevice(deviceType, device) {
+function rememberDevice(deviceType, device, kind = 'keyboard') {
   const fingerprint = deviceFingerprint(deviceType, device);
   if (!deviceGrants.some((grant) => sameDevice(grant, fingerprint))) {
     deviceGrants.push(fingerprint);
-    writeGrants();
   }
+  if (!deviceAssignments[kind].some(grant => sameDevice(grant, fingerprint))) deviceAssignments[kind].push(fingerprint);
+  writeGrants();
 }
 
 function describeDevice(device) {
@@ -106,15 +125,16 @@ function describeDevice(device) {
   return `${name} (VID ${vendor}, PID ${product})`;
 }
 
-async function chooseDevice(deviceType, details, callback) {
+async function chooseDevice(deviceType, details, callback, parent = mainWindow) {
   const devices = details.deviceList || [];
+  const deviceName = parent?.getTitle().includes('Mouse') ? 'mouse' : 'keyboard';
 
   if (devices.length === 0) {
-    await dialog.showMessageBox(mainWindow, {
+    await dialog.showMessageBox(parent, {
       type: 'info',
       title: 'No compatible device found',
-      message: 'IPI Keyboard could not find a compatible USB device.',
-      detail: 'Connect the keyboard directly by USB, then try Initialize Device again.',
+      message: 'IPI could not find a compatible device.',
+      detail: `Connect the ${deviceName} or its USB receiver, then try Initialize Device again.`,
       buttons: ['OK']
     });
     callback();
@@ -125,11 +145,11 @@ async function chooseDevice(deviceType, details, callback) {
   const cancelId = buttons.length;
   buttons.push('Cancel');
 
-  const result = await dialog.showMessageBox(mainWindow, {
+  const result = await dialog.showMessageBox(parent, {
     type: 'question',
-    title: 'Connect keyboard',
-    message: 'Choose the keyboard to give the IPI configurator access to:',
-    detail: 'Only the IPI configurator is allowed to use this permission.',
+    title: `Connect ${deviceName}`,
+    message: `Choose the ${deviceName} to give this configurator access to:`,
+    detail: `This ${deviceName} window will only reconnect to devices selected for it.`,
     buttons,
     cancelId,
     defaultId: 0,
@@ -142,11 +162,15 @@ async function chooseDevice(deviceType, details, callback) {
   }
 
   const selected = devices[result.response];
-  rememberDevice(deviceType, selected);
+  rememberDevice(deviceType, selected, deviceName);
   callback(selected.deviceId);
 }
 
-function configureHardwarePermissions(appSession) {
+function configureHardwarePermissions(appSession, getWindow = () => mainWindow, kind = 'keyboard') {
+  sessionWindows.set(appSession, getWindow);
+  sessionDeviceKinds.set(appSession, kind);
+  if (configuredSessions.has(appSession)) return;
+  configuredSessions.add(appSession);
   appSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
     const origin = details.securityOrigin || details.requestingUrl || requestingOrigin;
     return (permission === 'hid' || permission === 'usb') && isTrustedOrigin(origin);
@@ -162,17 +186,19 @@ function configureHardwarePermissions(appSession) {
     if (details.deviceType !== 'hid' && details.deviceType !== 'usb') return false;
 
     const requested = deviceFingerprint(details.deviceType, details.device);
-    return deviceGrants.some((grant) => sameDevice(grant, requested));
+    const kind = sessionDeviceKinds.get(appSession) || 'keyboard';
+    return deviceGrants.some((grant) => sameDevice(grant, requested)) &&
+      deviceAssignments[kind].some(grant => sameDevice(grant, requested));
   });
 
   appSession.on('select-hid-device', (event, details, callback) => {
     event.preventDefault();
-    void chooseDevice('hid', details, callback);
+    void chooseDevice('hid', details, callback, sessionWindows.get(appSession)());
   });
 
   appSession.on('select-usb-device', (event, details, callback) => {
     event.preventDefault();
-    void chooseDevice('usb', details, callback);
+    void chooseDevice('usb', details, callback, sessionWindows.get(appSession)());
   });
 }
 
@@ -208,7 +234,7 @@ function createWindow() {
     height: 920,
     minWidth: 980,
     minHeight: 650,
-    show: !IS_SMOKE_TEST && !IS_DIAGNOSTIC && !process.argv.includes('--hidden'),
+    show: !IS_SMOKE_TEST && !IS_DIAGNOSTIC && !IS_INTEGRATION_TEST && !process.argv.includes('--hidden'),
     backgroundColor: '#101216',
     title: 'IPI Keyboard',
     icon: APP_ICON,
@@ -216,6 +242,7 @@ function createWindow() {
     webPreferences: {
       session: appSession,
       preload: path.join(__dirname, 'configurator-preload.js'),
+      additionalArguments: ['--ipi-device=keyboard'],
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -227,6 +254,9 @@ function createWindow() {
   });
 
   registerMainWindowShortcuts(mainWindow);
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (automation) automation.appliedProfile = '';
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isTrustedOrigin(url)) {
@@ -442,10 +472,67 @@ function showMainWindow() {
   mainWindow.show();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.focus();
+  if (mouseWindow && !mouseWindow.isDestroyed()) mouseWindow.hide();
 }
 
-function createSettingsWindow() {
+function ensureMouseWindow() {
+  if (mouseWindow && !mouseWindow.isDestroyed()) return mouseWindow;
+  mouseWindow = createMouseWindow({
+    url: CONFIGURATOR_URL,
+    configurePermissions: configureHardwarePermissions,
+    beforeLoad: async () => {
+      if (mainWindow && !mainWindow.isDestroyed() && isTrustedOrigin(mainWindow.webContents.getURL())) {
+        try {
+          mouseStorageSeed = await mainWindow.webContents.executeJavaScript('Object.fromEntries(Object.entries(localStorage))');
+        } catch { mouseStorageSeed = null; }
+      }
+    },
+    keepInTray: () => !isQuitting && automation?.config.minimizeToTray,
+    onReady: () => { mouseStorageSeed = null; if (mouseAutomation) mouseAutomation.appliedProfile = ''; },
+    onClosed: () => { mouseWindow = undefined; },
+    onSettings: () => createSettingsWindow('mouse')
+  });
+  return mouseWindow;
+}
+
+function showMouseWindow() {
+  const window = ensureMouseWindow();
+  window.show();
+  if (window.isMinimized()) window.restore();
+  window.focus();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+}
+
+function selectedAutomation(device = activeSettingsDevice) {
+  return device === 'mouse' ? mouseAutomation : automation;
+}
+
+function automationState(device = activeSettingsDevice) {
+  const state = selectedAutomation(device).getState();
+  return { ...state, device, global: { launchAtLogin: automation.config.launchAtLogin, minimizeToTray: automation.config.minimizeToTray } };
+}
+
+function updateFocusWatcher() {
+  const needed = [automation, mouseAutomation].some(engine => engine?.config.enabled && engine.config.activationMode === 'focused');
+  if (needed && !focusWatcher) {
+    focusWatcher = new ForegroundProcessWatcher({
+      onChange: () => { void automation.tick(); void mouseAutomation.tick(); },
+      onError: error => {
+        for (const engine of [automation, mouseAutomation]) {
+          if (engine.config.enabled && engine.config.activationMode === 'focused') engine.setStatus('error', error.message);
+        }
+      }
+    });
+    focusWatcher.start();
+  } else if (!needed && focusWatcher) {
+    focusWatcher.stop(); focusWatcher = undefined;
+  }
+}
+
+function createSettingsWindow(device = 'keyboard') {
+  activeSettingsDevice = device === 'mouse' ? 'mouse' : 'keyboard';
   if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send('automation:device', automationState());
     settingsWindow.show();
     settingsWindow.focus();
     return;
@@ -456,8 +543,8 @@ function createSettingsWindow() {
     height: 780,
     minWidth: 700,
     minHeight: 620,
-    show: !IS_SETTINGS_SMOKE_TEST,
-    title: 'IPI Keyboard — Profile Automation',
+    show: !IS_SETTINGS_SMOKE_TEST && !IS_INTEGRATION_TEST,
+    title: 'IPI Keyboard & Mouse — Profile Automation',
     icon: APP_ICON,
     backgroundColor: currentTheme === 'light' ? '#f5f5f8' : '#08090c',
     autoHideMenuBar: true,
@@ -470,7 +557,7 @@ function createSettingsWindow() {
   });
 
   settingsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  if (!IS_SETTINGS_SMOKE_TEST) {
+  if (!IS_SETTINGS_SMOKE_TEST && !IS_INTEGRATION_TEST) {
     settingsWindow.once('ready-to-show', () => settingsWindow.show());
   }
   if (IS_SETTINGS_SMOKE_TEST) {
@@ -525,7 +612,7 @@ function trayImage() {
 }
 
 function updateTray() {
-  if (IS_SMOKE_TEST || IS_DIAGNOSTIC) return;
+  if (IS_SMOKE_TEST || IS_DIAGNOSTIC || IS_INTEGRATION_TEST) return;
   if (!tray) {
     const icon = trayImage();
     if (icon.isEmpty()) {
@@ -537,21 +624,31 @@ function updateTray() {
   }
 
   const enabled = automation?.config.enabled === true;
-  tray.setToolTip(`IPI Keyboard — ${automation?.lastStatus.message || 'Ready'}`);
+  tray.setToolTip(`IPI — Keyboard: ${automation?.lastStatus.message || 'Ready'} | Mouse: ${mouseAutomation?.lastStatus.message || 'Off'}`.slice(0,127));
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Show IPI Keyboard', click: showMainWindow },
-      { label: 'Profile automation settings…', click: createSettingsWindow },
+      { label: 'Show IPI Mouse', click: showMouseWindow },
+      { label: 'Profile automation settings…', click: () => createSettingsWindow(activeSettingsDevice) },
       { type: 'separator' },
       {
-        label: 'Enable profile automation',
+        label: 'Enable keyboard automation',
         type: 'checkbox',
         checked: enabled,
         click: (item) => {
           automation.saveConfig({ ...automation.config, enabled: item.checked });
+          updateFocusWatcher();
           configureLaunchAtLogin();
           createMenu();
           updateTray();
+        }
+      },
+      {
+        label: 'Enable mouse automation', type: 'checkbox', checked: mouseAutomation?.config.enabled === true,
+        click: item => {
+          ensureMouseWindow();
+          mouseAutomation.saveConfig({ ...mouseAutomation.config, enabled: item.checked });
+          updateFocusWatcher(); createMenu(); updateTray();
         }
       },
       { type: 'separator' },
@@ -568,11 +665,20 @@ function updateTray() {
 
 function registerAutomationIpc() {
   const fromConfigurator = (event) => Boolean(
-    mainWindow && !mainWindow.isDestroyed() &&
-    event.sender === mainWindow.webContents &&
-    event.senderFrame === mainWindow.webContents.mainFrame &&
+    [mainWindow, mouseWindow].some(window => window && !window.isDestroyed() &&
+      event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame) &&
     isTrustedOrigin(event.senderFrame?.url)
   );
+  const fromSettings = event => settingsWindow && !settingsWindow.isDestroyed() &&
+    event.sender === settingsWindow.webContents && event.senderFrame === settingsWindow.webContents.mainFrame;
+  ipcMain.on('automation:bootstrap-storage', event => {
+    event.returnValue = fromConfigurator(event) && event.sender === mouseWindow?.webContents ? mouseStorageSeed : null;
+  });
+  ipcMain.on('automation:show-device', (event, device) => {
+    if (!fromConfigurator(event) && !fromSettings(event)) return;
+    if (device === 'mouse') showMouseWindow();
+    else if (device === 'keyboard') showMainWindow();
+  });
   ipcMain.on('automation:theme', (event, theme) => {
     if (!fromConfigurator(event) || !['light', 'dark'].includes(theme)) return;
     currentTheme = theme;
@@ -596,22 +702,40 @@ function registerAutomationIpc() {
     return result.canceled || !result.filePaths[0] ? null : path.win32.basename(result.filePaths[0]);
   });
   ipcMain.on('automation:open-settings', (event) => {
-    if (fromConfigurator(event)) createSettingsWindow();
+    if (fromConfigurator(event)) createSettingsWindow(event.sender === mouseWindow?.webContents ? 'mouse' : 'keyboard');
   });
-  ipcMain.handle('automation:get-state', () => automation.getState());
-  ipcMain.handle('automation:get-processes', () => listRunningProcesses());
-  ipcMain.handle('automation:get-profiles', () => listProfiles(mainWindow?.webContents));
-  ipcMain.handle('automation:save', (_event, config) => {
-    const state = automation.saveConfig(config);
+  ipcMain.handle('automation:get-state', event => fromSettings(event) ? automationState() : null);
+  ipcMain.handle('automation:select-device', (event, device) => {
+    if (!fromSettings(event) || !['keyboard','mouse'].includes(device)) return null;
+    activeSettingsDevice = device;
+    return automationState();
+  });
+  ipcMain.handle('automation:get-processes', event => fromSettings(event) ? listRunningProcesses() : []);
+  ipcMain.handle('automation:get-profiles', event => {
+    if (!fromSettings(event)) return [];
+    return activeSettingsDevice === 'mouse' ? listMouseProfiles(mouseWindow?.webContents) : listProfiles(mainWindow?.webContents);
+  });
+  ipcMain.handle('automation:save', (event, config) => {
+    if (!fromSettings(event)) return null;
+    selectedAutomation().saveConfig(config);
+    if (activeSettingsDevice === 'mouse') {
+      if (config.enabled) ensureMouseWindow();
+      if (automation.config.launchAtLogin !== config.launchAtLogin || automation.config.minimizeToTray !== config.minimizeToTray) {
+        automation.saveConfig({ ...automation.config, launchAtLogin: config.launchAtLogin, minimizeToTray: config.minimizeToTray });
+      }
+    }
+    updateFocusWatcher();
     configureLaunchAtLogin();
     createMenu();
     updateTray();
-    return state;
+    return automationState();
   });
-  ipcMain.handle('automation:refresh', async () => {
-    automation.appliedProfile = '';
-    await automation.tick();
-    return { ...automation.lastStatus };
+  ipcMain.handle('automation:refresh', async event => {
+    if (!fromSettings(event)) return null;
+    const engine = selectedAutomation();
+    engine.appliedProfile = '';
+    await engine.tick();
+    return { ...engine.lastStatus };
   });
 }
 
@@ -620,24 +744,30 @@ function createMenu() {
     {
       label: 'IPI Keyboard',
       submenu: [
+        { label: 'Keyboard configurator', accelerator: 'CmdOrCtrl+1', click: showMainWindow },
+        { label: 'Mouse configurator', accelerator: 'CmdOrCtrl+2', click: showMouseWindow },
         {
           label: 'Open configurator home',
           accelerator: 'Alt+Home',
           click: () => void mainWindow?.loadURL(CONFIGURATOR_URL)
         },
-        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => mainWindow?.reload() },
+        { label: 'Reload current configurator', accelerator: 'CmdOrCtrl+R', click: () => {
+          const window = BrowserWindow.getFocusedWindow();
+          if (window === mainWindow || window === mouseWindow) window.reload();
+        } },
         { type: 'separator' },
         {
           label: 'Profile automation settings…',
           accelerator: 'CmdOrCtrl+Shift+P',
-          click: createSettingsWindow
+          click: () => createSettingsWindow(BrowserWindow.getFocusedWindow() === mouseWindow ? 'mouse' : 'keyboard')
         },
         {
-          label: 'Enable profile automation',
+          label: 'Enable keyboard automation',
           type: 'checkbox',
           checked: automation?.config.enabled === true,
           click: (item) => {
             automation.saveConfig({ ...automation.config, enabled: item.checked });
+            updateFocusWatcher();
             configureLaunchAtLogin();
             createMenu();
             updateTray();
@@ -675,21 +805,32 @@ if (!hasSingleInstanceLock) {
   app.whenReady().then(() => {
     readGrants();
     createWindow();
+    const getForegroundProcess = () => focusWatcher?.ready ? focusWatcher.current : null;
+    const reportStatus = device => state => {
+      if (settingsWindow && !settingsWindow.isDestroyed() && activeSettingsDevice === device) {
+        settingsWindow.webContents.send('automation:status', { ...state, device });
+      }
+      if (tray) tray.setToolTip(`IPI — Keyboard: ${automation?.lastStatus.message || 'Off'} | Mouse: ${mouseAutomation?.lastStatus.message || 'Off'}`.slice(0,127));
+    };
     automation = new ProfileAutomation({
       userDataPath: app.getPath('userData'),
       getWebContents: () => mainWindow?.webContents,
-      onStatus: (state) => {
-        if (settingsWindow && !settingsWindow.isDestroyed()) {
-          settingsWindow.webContents.send('automation:status', state);
-        }
-        if (tray) tray.setToolTip(`IPI Keyboard — ${state.status.message}`);
-      }
+      getForegroundProcess,
+      onStatus: reportStatus('keyboard')
+    });
+    mouseAutomation = new ProfileAutomation({
+      userDataPath: app.getPath('userData'), device: 'mouse',
+      getWebContents: () => mouseWindow?.webContents,
+      getForegroundProcess, onStatus: reportStatus('mouse')
     });
     registerAutomationIpc();
     configureLaunchAtLogin();
     createMenu();
     updateTray();
     automation.start();
+    mouseAutomation.start();
+    updateFocusWatcher();
+    if (mouseAutomation.config.enabled) ensureMouseWindow();
     if (IS_SETTINGS_SMOKE_TEST || process.argv.includes('--automation-settings')) {
       createSettingsWindow();
     }
@@ -703,6 +844,8 @@ if (!hasSingleInstanceLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     automation?.stop();
+    mouseAutomation?.stop();
+    focusWatcher?.stop();
   });
 
   app.on('window-all-closed', () => {

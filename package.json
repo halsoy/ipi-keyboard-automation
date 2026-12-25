@@ -1,7 +1,7 @@
 {
   "name": "ipi-keyboard",
-  "version": "1.4.1",
-  "description": "A secure desktop wrapper for the IPI keyboard configurator",
+  "version": "1.5.0",
+  "description": "IPI keyboard and mouse configurators with independent app-based profile switching",
   "main": "src/main.js",
   "author": "Chris",
   "license": "MIT",
@@ -10,6 +10,7 @@
     "start": "electron .",
     "test:automation": "electron test/automation-smoke.js",
     "test:ui": "electron test/ui-smoke.js",
+    "test:devices": "electron test/dual-device-smoke.js",
     "build:icon": "electron scripts/build-icon.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win nsis portable"

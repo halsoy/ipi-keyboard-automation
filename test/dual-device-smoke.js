@@ -1,0 +1,106 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { app, BrowserWindow, Menu, session } = require('electron');
+const { ProfileAutomation } = require('../src/automation');
+const { listMouseProfiles } = require('../src/mouse-profiles');
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ipi-devices-'));
+app.setPath('userData', directory);
+process.env.IPI_DUAL_DEVICE_TEST = '1';
+const legacy = { enabled: false, activationMode: 'focused', defaultProfile: 'K Normal', rules: [{processName:'game.exe',profile:'K FPS'}], minimizeToTray:true, launchAtLogin:false };
+fs.writeFileSync(path.join(directory,'automation.json'),JSON.stringify(legacy));
+const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
+async function until(predicate) { for(let i=0;i<100;i++){const value=await predicate();if(value)return value;await pause(50)}throw new Error('Test timed out waiting for UI'); }
+const deadline=setTimeout(()=>{console.error('DUAL_DEVICE_TEST timeout');app.exit(1)},25000);
+
+function fixture(device) {
+  const profiles=device==='mouse'?['M Normal','M FPS','M Edit']:['K Normal','K FPS'];
+  return `<!doctype html><html class="dark"><body><div id="host"></div><script>
+    localStorage.setItem('window-device',${JSON.stringify(device)});
+    const profiles=${JSON.stringify(profiles)},host=document.querySelector('#host');
+    ${device==='mouse' ? `
+      host.innerHTML='<aside class="left-menu-bar"><ul class="el-menu"></ul></aside><main id="haptic">Haptic settings</main>';
+      const menu=host.querySelector('ul');
+      profiles.forEach((name,index)=>{const row=document.createElement('li');row.className='el-menu-item'+(index===0?' is-active':'');
+        row.innerHTML='<span class="profile-item__name">'+name+'</span>';
+        row.addEventListener('click',()=>{for(const old of menu.children)old.classList.remove('is-active');row.classList.add('is-active');
+          const mask=document.createElement('div');mask.className='el-loading-mask';mask.style.height='20px';host.append(mask);setTimeout(()=>mask.remove(),600);
+        });menu.append(row)});
+    ` : `
+      const root=host.attachShadow({mode:'open'});root.innerHTML='<button data-slot="profile-trigger">K Normal</button><div id="menu" hidden></div>';
+      const trigger=root.querySelector('button'),menu=root.querySelector('#menu');
+      trigger.addEventListener('click',()=>{menu.hidden=!menu.hidden;if(menu.hidden)return;
+        menu.replaceChildren(...profiles.map(name=>{const row=document.createElement('div');row.className='group flex hover:cursor-pointer';
+          const span=document.createElement('span');span.textContent=name;row.append(span);
+          row.addEventListener('click',()=>{trigger.textContent=name;menu.hidden=true});return row}));
+      });
+    `}
+  </script></body></html>`;
+}
+
+app.whenReady().then(async()=>{
+  for(const device of ['keyboard','mouse']) {
+    await session.fromPartition('persist:ipi-'+device).protocol.handle('https',()=>new Response(fixture(device),{headers:{'content-type':'text/html'}}));
+  }
+  require('../src/main');
+  const keyboard=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='IPI Keyboard'));
+  Menu.getApplicationMenu().items[0].submenu.items.find(item=>item.label==='Profile automation settings…').click();
+  const settings=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle().includes('Profile Automation')));
+  await until(async()=>!settings.webContents.isLoading()&&await settings.webContents.executeJavaScript('Boolean(window.automationAPI)'));
+  const api=script=>settings.webContents.executeJavaScript(script);
+  const initial=await api('window.automationAPI.getState()');
+  assert.deepEqual(initial.config.rules,legacy.rules,'Existing keyboard rules must migrate unchanged');
+  const mouseState=await api('window.automationAPI.selectDevice("mouse")');
+  assert.equal(mouseState.config.enabled,false);
+  assert.deepEqual(mouseState.config.rules,[]);
+  assert.equal(mouseState.config.defaultProfile,'');
+  await keyboard.webContents.executeJavaScript('localStorage.setItem("legacy-mouse-profile","Saved mouse profile")');
+  await api(`window.automationAPI.save({enabled:true,activationMode:'running',defaultProfile:'M Normal',rules:[],launchAtLogin:false,minimizeToTray:true})`);
+  const mouse=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle().includes('Hazi II X')));
+  await until(async()=>!mouse.webContents.isLoading()&&await mouse.webContents.executeJavaScript('Boolean(document.querySelector(".left-menu-bar"))'));
+  assert.notEqual(keyboard.webContents.session,mouse.webContents.session);
+  assert.equal(await keyboard.webContents.executeJavaScript('localStorage.getItem("window-device")'),'keyboard');
+  assert.equal(await mouse.webContents.executeJavaScript('localStorage.getItem("window-device")'),'mouse');
+  assert.equal(await mouse.webContents.executeJavaScript('localStorage.getItem("legacy-mouse-profile")'),'Saved mouse profile');
+  assert.deepEqual(await api('window.automationAPI.getProfiles()'),['M Normal','M FPS','M Edit']);
+  await api(`window.automationAPI.save({enabled:false,activationMode:'focused',defaultProfile:'M Normal',rules:[],launchAtLogin:false,minimizeToTray:true})`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory,'automation.json'),'utf8')).rules,legacy.rules);
+
+  let focus=null;
+  const cases=path.join(directory,'cases');
+  const engines=['keyboard','mouse'].map(device=>new ProfileAutomation({userDataPath:cases,device,getWebContents:()=>device==='mouse'?mouse.webContents:keyboard.webContents,getForegroundProcess:()=>focus}));
+  engines[0].saveConfig({...legacy,enabled:true});engines[0].stop();
+  engines[1].saveConfig({enabled:true,defaultProfile:'M Normal',activationMode:'focused',rules:[{processName:'game.exe',profile:'M FPS'},{processName:'editor.exe',profile:'M Edit'}]});engines[1].stop();
+  focus='game.exe';await Promise.all(engines.map(engine=>engine.tick()));
+  assert.equal(engines[0].appliedProfile,'K FPS');assert.equal(engines[1].appliedProfile,'M FPS');
+  const keyboardPage=keyboard.webContents.mainFrame.processId;
+  await mouse.webContents.executeJavaScript('location.hash="/driver/vibration";document.querySelector("#haptic").textContent="Custom vibration settings"');
+  focus='editor.exe';await Promise.all(engines.map(engine=>engine.tick()));
+  assert.equal(engines[0].appliedProfile,'K Normal','Keyboard must restore while mouse haptics page is open');
+  assert.equal(engines[1].appliedProfile,'M Edit',JSON.stringify(engines[1].lastStatus));
+  assert.equal(keyboard.webContents.mainFrame.processId,keyboardPage);
+  assert.equal(await keyboard.webContents.executeJavaScript('document.querySelector("#host").shadowRoot.querySelector("button").textContent'),'K Normal');
+  focus='firefox.exe';await Promise.all(engines.map(engine=>engine.tick()));
+  assert.equal(engines[0].appliedProfile,'K Normal');assert.equal(engines[1].appliedProfile,'M Normal');
+  const mouseControl=engines[1].getWebContents;engines[1].getWebContents=()=>null;engines[1].appliedProfile='';
+  focus='game.exe';await Promise.all(engines.map(engine=>engine.tick()));
+  assert.equal(engines[0].appliedProfile,'K FPS','Mouse disconnect must not block keyboard');
+  assert.equal(engines[1].lastStatus.state,'waiting');engines[1].getWebContents=mouseControl;
+  assert.deepEqual(await listMouseProfiles(mouse.webContents),['M Normal','M FPS','M Edit']);
+  await mouse.webContents.executeJavaScript(`(()=>{
+    const row=[...document.querySelectorAll('.el-menu-item')].find(row=>row.textContent==='M FPS');
+    window.confirmationClicks=0;
+    row.addEventListener('click',event=>{event.stopImmediatePropagation();window.confirmationClicks++;
+      const box=document.createElement('div');box.className='el-message-box';box.style.height='40px';box.textContent='Save onboard profile?';document.body.append(box);
+    },{capture:true,once:true});
+  })()`);
+  await engines[1].tick();assert.equal(engines[1].lastStatus.state,'waiting');
+  await engines[1].tick();assert.equal(await mouse.webContents.executeJavaScript('window.confirmationClicks'),1,'Must not repeatedly open or answer an IPI prompt');
+  await mouse.webContents.executeJavaScript('document.querySelector(".el-message-box").remove()');
+  await engines[1].tick();assert.equal(engines[1].appliedProfile,'M FPS');
+  clearTimeout(deadline);
+  console.log('DUAL_DEVICE_TEST=passed: legacy rules, isolated sessions, real main IPC, independent profiles, hidden windows, mouse navigation, independent defaults, disconnect isolation');
+  app.exit(0);
+}).catch(error=>{console.error(error);app.exit(1)});

@@ -77,14 +77,17 @@ app.whenReady().then(async () => {
   assert.equal(await configurator.webContents.executeJavaScript('document.querySelector("wujie-app").shadowRoot.querySelector("#ipi-wrapper-launcher").dataset.theme'), 'light');
 
   let config = normalizeConfig({ enabled: true, rules: [{ processName: 'Wardogs.exe', profile: 'FPS' }] });
-  const state = () => ({ config, status: { state: 'active', message: 'Profile “FPS” is active.' } });
+  let device = 'keyboard';
+  let mouseConfig = { ...config, enabled: false, defaultProfile: '', rules: [] };
+  const state = () => ({ config: device === 'mouse' ? mouseConfig : config, device, global: { launchAtLogin:false, minimizeToTray:true }, status: { state: 'active', message: 'Profile “FPS” is active.' } });
   ipcMain.handle('automation:get-state', state);
+  ipcMain.handle('automation:select-device', (_event, value) => { device = value; return state(); });
   ipcMain.handle('automation:get-processes', () => ['Wardogs.exe']);
   ipcMain.handle('automation:get-profiles', () => ['Normal', 'FPS']);
   ipcMain.handle('automation:get-theme', () => 'dark');
   let browsed = 0;
   ipcMain.handle('automation:browse-executable', () => ++browsed === 1 ? 'Editor.exe' : null);
-  ipcMain.handle('automation:save', (_event, value) => { config = normalizeConfig(value); return state(); });
+  ipcMain.handle('automation:save', (_event, value) => { if(device==='mouse')mouseConfig=value;else config=normalizeConfig(value); return state(); });
   const settings = new BrowserWindow({ show: false, width: 920, height: 1050,
     webPreferences: { preload: path.join(__dirname, '../src/settings-preload.js'), sandbox: true, contextIsolation: true, backgroundThrottling: false }
   });
@@ -112,6 +115,16 @@ app.whenReady().then(async () => {
   await settings.webContents.executeJavaScript(`document.querySelector('#activation-mode').value='running';document.querySelector('#save').click()`);
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(config.activationMode, 'running');
+  await settings.webContents.executeJavaScript(`document.querySelector('#mouse-tab').click()`);
+  await new Promise(resolve=>setTimeout(resolve,200));
+  assert.equal(await settings.webContents.executeJavaScript('document.querySelector(".profile-label").textContent'), 'Mouse profile');
+  await settings.webContents.executeJavaScript(`document.querySelector('#default-profile').value='Mouse Normal';document.querySelector('#save').click()`);
+  await new Promise(resolve=>setTimeout(resolve,200));
+  assert.equal(mouseConfig.defaultProfile, 'Mouse Normal');
+  assert.equal(config.rules[0].profile, 'FPS');
+  await settings.webContents.executeJavaScript(`document.querySelector('#keyboard-tab').click()`);
+  await new Promise(resolve=>setTimeout(resolve,200));
+  assert.equal(await settings.webContents.executeJavaScript('document.querySelector("#activation-mode").value'), 'running');
   settings.setSize(700, 780);
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal((await checkLayout()).noOverflow, true);
