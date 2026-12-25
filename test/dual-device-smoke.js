@@ -120,13 +120,17 @@ app.whenReady().then(async()=>{
   await api(`window.automationAPI.save({enabled:false,activationMode:'focused',defaultProfile:'M Normal',rules:[],launchAtLogin:false,minimizeToTray:true})`);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory,'automation.json'),'utf8')).rules,legacy.rules);
 
+  // The keyboard and mouse initialize independently. Reading mouse suggestions
+  // above is not a readiness barrier for the keyboard on a clean, faster runner.
+  await until(async()=>await keyboard.webContents.executeJavaScript('Boolean(document.querySelector("#host").shadowRoot?.querySelector("[data-slot=profile-trigger]"))'));
+
   let focus=null;
   const cases=path.join(directory,'cases');
   const engines=['keyboard','mouse'].map(device=>new ProfileAutomation({userDataPath:cases,device,getWebContents:()=>device==='mouse'?mouse.webContents:keyboard.webContents,getForegroundProcess:()=>focus}));
   engines[0].saveConfig({...legacy,enabled:true});engines[0].stop();
   engines[1].saveConfig({enabled:true,defaultProfile:'M Normal',activationMode:'focused',rules:[{processName:'game.exe',profile:'M FPS'},{processName:'editor.exe',profile:'M Edit'}]});engines[1].stop();
   focus='game.exe';await Promise.all(engines.map(engine=>engine.tick()));
-  assert.equal(engines[0].appliedProfile,'K FPS');assert.equal(engines[1].appliedProfile,'M FPS');
+  assert.equal(engines[0].appliedProfile,'K FPS',JSON.stringify(engines[0].lastStatus));assert.equal(engines[1].appliedProfile,'M FPS',JSON.stringify(engines[1].lastStatus));
   const keyboardPage=keyboard.webContents.mainFrame.processId;
   await mouse.webContents.executeJavaScript('location.hash="/driver/vibration";document.querySelector("#haptic").textContent="Custom vibration settings"');
   focus='editor.exe';await Promise.all(engines.map(engine=>engine.tick()));
