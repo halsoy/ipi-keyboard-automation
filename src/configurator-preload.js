@@ -1,6 +1,16 @@
 'use strict';
 
-const { ipcRenderer } = require('electron');
+const { ipcRenderer, contextBridge } = require('electron');
+
+if (process.argv.includes('--ipi-persistent') && window.top === window && location.origin === 'https://qbz.ipigame.cn') {
+  try {
+    const appearance = JSON.parse(localStorage.getItem('appearance') || '{}');
+    if (!appearance.localeManuallySet) {
+      appearance.lastLocale = 'en-us'; appearance.localeManuallySet = true;
+      localStorage.setItem('appearance', JSON.stringify(appearance));
+    }
+  } catch { /* Leave malformed vendor data untouched. */ }
+}
 
 // Copy the old shared session's browser-saved mouse profiles once, before IPI runs.
 // Keep device permissions in the existing main-process grant store.
@@ -22,6 +32,34 @@ if (process.argv.includes('--ipi-device=mouse') && window.top === window && loca
 window.addEventListener('DOMContentLoaded', () => {
   if (window.top !== window || location.origin !== 'https://qbz.ipigame.cn') return;
   const device = process.argv.includes('--ipi-device=mouse') ? 'mouse' : 'keyboard';
+  const persistent = process.argv.includes('--ipi-persistent');
+  let retained = false;
+  let guardInstalled = false;
+  if(persistent) {
+    document.addEventListener('ipi-wrapper-show-devices', () => ipcRenderer.send('automation:show-devices'));
+    for (const event of ['connect','disconnect']) navigator.hid?.addEventListener(event,()=>ipcRenderer.send('automation:device-reconnect'));
+  }
+  const preserveDevice = roots => {
+    if(!persistent || (retained && guardInstalled))return;
+    const ready = roots.some(root=>root.querySelector(device==='mouse'?'.left-menu-bar .el-menu-item':'[data-slot="profile-trigger"]'));
+    if(ready && !retained) { retained=true;ipcRenderer.send('automation:device-ready'); }
+    // Install a Vue Router guard rather than letting IPI unmount its Wujie
+    // configurator. Only a fixed UI event crosses back to the isolated preload.
+    try { guardInstalled = Boolean(contextBridge.executeInMainWorld({func: ready => {
+      const state=window.__ipiRetainedDevice ||= {ready:false,router:null};
+      state.ready ||= ready;
+      const router=document.querySelector('#app')?.__vue_app__?.config.globalProperties.$router;
+      if(!router)return false;
+      if(state.router===router)return true;
+      state.router=router;
+      router.beforeEach(to=>{
+        if(state.ready && /^\/(?:en-us|zh-cn)(?:\/devices)?\/?$/.test(to.path)) {
+          document.dispatchEvent(new Event('ipi-wrapper-show-devices'));return false;
+        }
+      });
+      return true;
+    },args:[ready]})); } catch(error) { console.warn('Could not retain IPI device page:',error.message); }
+  };
 
   const host = document.createElement('span');
   host.id = 'ipi-wrapper-launcher';
@@ -39,12 +77,14 @@ window.addEventListener('DOMContentLoaded', () => {
       svg { width:17px;height:17px;stroke:var(--accent);fill:none;stroke-width:1.5; }
     </style>
     <button id="show-other-device" type="button" title="Keep this device connected while opening the other configurator">${device === 'mouse' ? 'Keyboard settings' : 'Mouse settings'}</button>
+    ${persistent ? '<button id="show-devices" type="button">My devices</button>' : ''}
     <button id="open-automation" type="button" title="Open profile automation settings (Ctrl+Shift+P)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg>
       Profile automation
     </button>`;
   root.querySelector('#open-automation').addEventListener('click', () => ipcRenderer.send('automation:open-settings'));
   root.querySelector('#show-other-device').addEventListener('click', () => ipcRenderer.send('automation:show-device', device === 'mouse' ? 'keyboard' : 'mouse'));
+  root.querySelector('#show-devices')?.addEventListener('click',()=>ipcRenderer.send('automation:show-devices'));
   let lastTheme;
   const syncTheme = () => {
     const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
@@ -84,7 +124,9 @@ window.addEventListener('DOMContentLoaded', () => {
     return roots;
   };
   const mount = () => {
-    for (const doc of getRoots()) {
+    const roots=getRoots();
+    preserveDevice(roots);
+    for (const doc of roots) {
       if (!observed.has(doc)) {
         observed.add(doc);
         new MutationObserver(schedule).observe(doc, { childList: true, subtree: true });

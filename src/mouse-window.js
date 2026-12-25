@@ -1,8 +1,9 @@
 'use strict';
 const { BrowserWindow, session, shell } = require('electron');
 const path = require('node:path');
+const { isDeviceListURL } = require('./device-hub');
 
-function createMouseWindow({ url, configurePermissions, keepInTray, onReady, onClosed, onSettings, beforeLoad = async () => {} }) {
+function createMouseWindow({ url, configurePermissions, keepInTray, onReady, onClosed, onSettings, onDevices, onQuit, isReady = () => false, beforeLoad = async () => {} }) {
   const mouseSession = session.fromPartition('persist:ipi-mouse');
   const window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 980, minHeight: 650,
@@ -10,7 +11,7 @@ function createMouseWindow({ url, configurePermissions, keepInTray, onReady, onC
     icon: path.join(__dirname, 'assets', 'icon.ico'), autoHideMenuBar: true,
     webPreferences: {
       session: mouseSession, preload: path.join(__dirname, 'configurator-preload.js'),
-      additionalArguments: ['--ipi-device=mouse'],
+      additionalArguments: ['--ipi-device=mouse', '--ipi-persistent'],
       nodeIntegration: false, contextIsolation: true, sandbox: true,
       webSecurity: true, allowRunningInsecureContent: false, backgroundThrottling: false
     }
@@ -24,6 +25,7 @@ function createMouseWindow({ url, configurePermissions, keepInTray, onReady, onC
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event, url) => {
+    if (isReady(window.webContents) && isDeviceListURL(url)) { event.preventDefault(); onDevices(); return; }
     if (!trusted(url)) { event.preventDefault(); external(url); }
   });
   window.on('page-title-updated', event => { event.preventDefault(); window.setTitle('IPI Mouse — Hazi II X'); });
@@ -43,9 +45,9 @@ function createMouseWindow({ url, configurePermissions, keepInTray, onReady, onC
       }catch{return false}
     })()`).then(changed => { if (changed && !window.isDestroyed()) void window.loadURL(url); }).catch(console.warn);
   });
-  window.on('close', event => { if (keepInTray()) { event.preventDefault(); window.hide(); } });
+  window.on('close', event => { if (keepInTray()) { event.preventDefault(); window.hide(); } else onQuit?.(); });
   window.on('closed', onClosed);
-  void beforeLoad().then(() => {
+  window.ipiReady = beforeLoad().then(() => {
     if (!window.isDestroyed()) return window.loadURL(url);
   }).catch(error => console.warn('Mouse configurator could not load:', error.message));
   return window;

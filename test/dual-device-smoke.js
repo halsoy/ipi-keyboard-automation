@@ -11,9 +11,13 @@ app.setPath('userData', directory);
 process.env.IPI_DUAL_DEVICE_TEST = '1';
 const legacy = { enabled: false, activationMode: 'focused', defaultProfile: 'K Normal', rules: [{processName:'game.exe',profile:'K FPS'}], minimizeToTray:true, launchAtLogin:false };
 fs.writeFileSync(path.join(directory,'automation.json'),JSON.stringify(legacy));
-const savedKeyboard = { deviceType:'hid',vendorId:0x1234,productId:1,serialNumber:'' };
-const savedMouse = { deviceType:'hid',vendorId:0x1234,productId:2,serialNumber:'' };
-fs.writeFileSync(path.join(directory,'device-grants.json'),JSON.stringify([savedKeyboard,savedMouse]));
+const savedKeyboard = { deviceType:'hid',vendorId:14126,productId:4188,serialNumber:'' };
+const savedMouse = { deviceType:'hid',vendorId:14126,productId:4345,serialNumber:'' };
+const unknownDevice = {deviceType:'hid',vendorId:0x1234,productId:999,serialNumber:''};
+fs.writeFileSync(path.join(directory,'device-grants.json'),JSON.stringify([savedKeyboard,savedMouse,unknownDevice]));
+// Old shared windows could record a mouse under the keyboard role. It should
+// not prevent the known mouse from moving to its own host after this upgrade.
+fs.writeFileSync(path.join(directory,'device-assignments.json'),JSON.stringify({keyboard:[savedMouse],mouse:[]}));
 const permissionChecks = {};
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function until(predicate) { for(let i=0;i<100;i++){const value=await predicate();if(value)return value;await pause(50)}throw new Error('Test timed out waiting for UI'); }
@@ -21,12 +25,16 @@ const deadline=setTimeout(()=>{console.error('DUAL_DEVICE_TEST timeout');app.exi
 
 function fixture(device) {
   const profiles=device==='mouse'?['M Normal','M FPS','M Edit']:['K Normal','K FPS'];
-  return `<!doctype html><html class="dark"><body><div id="host"></div><script>
+  return `<!doctype html><html class="dark"><body><div id="app"></div><wujie-app id="host"></wujie-app><script>
     localStorage.setItem('window-device',${JSON.stringify(device)});
+    if(${JSON.stringify(device)}==='keyboard')localStorage.setItem('legacy-mouse-profile','Saved mouse profile');
+    const guards=[];
+    document.querySelector('#app').__vue_app__={config:{globalProperties:{$router:{beforeEach:fn=>guards.push(fn)}}}};
+    window.navigateHub=async()=>{for(const guard of guards)if(await guard({path:'/en-us/devices'})===false)return false;window.showHub();return true;};
     const profiles=${JSON.stringify(profiles)};
     let host=document.querySelector('#host');
     window.openedKinds=[];window.wrongDeviceSelections=0;
-    const resetHost=()=>{const next=document.createElement('div');next.id='host';host.replaceWith(next);host=next;};
+    const resetHost=()=>{const next=document.createElement('wujie-app');next.id='host';host.replaceWith(next);host=next;};
     const renderDeviceControls=()=>{resetHost();
     ${device==='mouse' ? `
       host.innerHTML='<aside class="left-menu-bar"><ul class="el-menu"></ul></aside><main id="haptic">Haptic settings</main>';
@@ -69,6 +77,8 @@ app.whenReady().then(async()=>{
   const keyboard=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='IPI Keyboard'));
   const request = fingerprint => ({origin:'https://qbz.ipigame.cn',deviceType:'hid',device:fingerprint});
   assert.equal(permissionChecks.keyboard(request(savedKeyboard)),true,'Upgrade must retain existing keyboard pairing without an assignment file');
+  assert.equal(permissionChecks.keyboard(request(savedMouse)),false,'Keyboard host must not open the mouse connection, even with legacy grants');
+  assert.equal(permissionChecks.keyboard(request(unknownDevice)),false,'Unknown legacy models need an explicit role assignment to avoid duplicate ownership');
   assert.equal(permissionChecks.keyboard(request({...savedMouse,productId:999})),false,'Unknown hardware must still require native selection');
   assert.equal(permissionChecks.keyboard({...request(savedKeyboard),origin:'https://example.com'}),false);
   Menu.getApplicationMenu().items[0].submenu.items.find(item=>item.label==='Profile automation settings…').click();
@@ -85,6 +95,7 @@ app.whenReady().then(async()=>{
   await api(`window.automationAPI.save({enabled:true,activationMode:'running',defaultProfile:'M Normal',rules:[],launchAtLogin:false,minimizeToTray:true})`);
   const mouse=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle().includes('Hazi II X')));
   assert.equal(permissionChecks.mouse(request(savedMouse)),true,'New mouse window must retain the existing mouse pairing');
+  assert.equal(permissionChecks.mouse(request(savedKeyboard)),false,'Mouse host must not open the keyboard connection');
   const originalPicker = dialog.showMessageBox;
   dialog.showMessageBox = async () => ({ response:0 });
   try {
@@ -125,9 +136,26 @@ app.whenReady().then(async()=>{
   assert.equal(await keyboard.webContents.executeJavaScript('document.querySelector("#host").shadowRoot.querySelector("button").textContent'),'K Normal');
   focus='firefox.exe';await Promise.all(engines.map(engine=>engine.tick()));
   assert.equal(engines[0].appliedProfile,'K Normal');assert.equal(engines[1].appliedProfile,'M Normal');
-  await keyboard.webContents.executeJavaScript('window.profileOnOpen="K FPS";window.showHub()');
+  await until(async()=>await keyboard.webContents.executeJavaScript('Boolean(window.__ipiRetainedDevice?.ready)'));
+  const keyboardEntries=await keyboard.webContents.executeJavaScript('window.openedKinds.length');
+  assert.equal(await keyboard.webContents.executeJavaScript('window.navigateHub()'),false,'My devices should show the chooser without unloading keyboard controls');
   await engines[0].tick();
-  assert.equal(await keyboard.webContents.executeJavaScript('document.querySelector("#host").shadowRoot.querySelector("button").textContent'),'K Normal','Must reopen the keyboard card and restore the cached default while mouse stays open');
+  assert.equal(await keyboard.webContents.executeJavaScript('document.querySelector("#host").shadowRoot.querySelector("button").textContent'),'K Normal','Keyboard connection must survive returning to the chooser');
+  assert.equal(await keyboard.webContents.executeJavaScript('window.openedKinds.length'),keyboardEntries,'Returning to the chooser must not reopen a hardware connection');
+  const chooser=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='IPI — My devices'));
+  await until(()=>!chooser.webContents.isLoading());
+  const liveWindows=BrowserWindow.getAllWindows().length;
+  const originalExecute=[keyboard,mouse].map(window=>window.webContents.executeJavaScript.bind(window.webContents));
+  let backgroundScans=0;
+  for(const [index,window] of [keyboard,mouse].entries())window.webContents.executeJavaScript=(...args)=>{backgroundScans++;return originalExecute[index](...args)};
+  try { for(let pass=0;pass<20;pass++)await Promise.all(engines.map(engine=>engine.tick())); }
+  finally { for(const [index,window] of [keyboard,mouse].entries())window.webContents.executeJavaScript=originalExecute[index]; }
+  assert.equal(backgroundScans,0,'Unchanged profiles must not scan the renderer or send more device commands');
+  assert.equal(BrowserWindow.getAllWindows().length,liveWindows,'Polling must not create extra browser contexts');
+  await chooser.webContents.executeJavaScript('document.querySelector("[data-action=mouse]").click()');
+  await pause(100);
+  await until(async()=>await mouse.webContents.executeJavaScript('Boolean(window.__ipiRetainedDevice?.ready)'));
+  assert.equal(await mouse.webContents.executeJavaScript('window.navigateHub()'),false,'Mouse must remain mounted behind the chooser too');
   const mouseControl=engines[1].getWebContents;engines[1].getWebContents=()=>null;engines[1].appliedProfile='';
   focus='game.exe';await Promise.all(engines.map(engine=>engine.tick()));
   assert.equal(engines[0].appliedProfile,'K FPS','Mouse disconnect must not block keyboard');
@@ -145,6 +173,6 @@ app.whenReady().then(async()=>{
   await mouse.webContents.executeJavaScript('document.querySelector(".el-message-box").remove()');
   await engines[1].tick();assert.equal(engines[1].appliedProfile,'M FPS');
   clearTimeout(deadline);
-  console.log('DUAL_DEVICE_TEST=passed: legacy rules, isolated sessions, real main IPC, independent profiles, hidden windows, mouse navigation, independent defaults, disconnect isolation');
+  console.log('DUAL_DEVICE_TEST=passed: legacy rules, exclusive device permissions, real main IPC, independent profiles, retained navigation, idle scan suppression, independent defaults, disconnect isolation');
   app.exit(0);
 }).catch(error=>{console.error(error);app.exit(1)});

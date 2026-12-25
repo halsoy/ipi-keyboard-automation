@@ -1,10 +1,11 @@
 'use strict';
 
 const preparing = new WeakMap();
+const initializing = new WeakMap();
 
 // Open IPI's connected device card, using its normal router/controller handler.
 // A USB connection on the device-list page alone does not mount profile controls.
-function ensureDevicePage(webContents, requestedDevice) {
+function ensureDevicePage(webContents, requestedDevice, { allowEntry = false } = {}) {
   const device = requestedDevice === 'mouse' ? 'mouse' : 'keyboard';
   if (!webContents || webContents.isDestroyed()) return Promise.resolve({ ok:false, reason:`Open the ${device} window and connect the device.` });
   const existing = preparing.get(webContents);
@@ -22,9 +23,17 @@ function ensureDevicePage(webContents, requestedDevice) {
         }
       };visit(document);return found;
     };
-    const ready = () => roots().some(root=>root.querySelector(device==='keyboard'
-      ? '[data-slot="profile-trigger"]' : '.left-menu-bar .el-menu-item'));
-    if(ready())return {ok:true};
+    const ready = () => {
+      const documents=roots();
+      if(documents.some(root=>[...root.querySelectorAll('.el-loading-mask')].some(mask=>mask.getBoundingClientRect().height>0)))return false;
+      return documents.some(root=>{
+        const control=root.querySelector(device==='keyboard'?'[data-slot="profile-trigger"]':'.left-menu-bar .el-menu-item');
+        return control && !control.disabled && control.getAttribute('aria-disabled')!=='true' && Boolean(control.textContent.trim());
+      });
+    };
+    const stableReady = async () => { if(!ready())return false;if(!${JSON.stringify(allowEntry)})return true;await wait(250);return ready(); };
+    if(await stableReady())return {ok:true};
+    if(!${JSON.stringify(allowEntry)})return {ok:false,reason:'Open the '+device+' settings in its own window to resume profile automation. Navigation is left under your control.'};
     const cards = [...new Set(roots().flatMap(root=>[...root.querySelectorAll('.el-card.cursor-pointer')]))];
     const matching = cards.filter(card=>{
       const image=card.querySelector('img');
@@ -38,7 +47,7 @@ function ensureDevicePage(webContents, requestedDevice) {
     matching[0].click();
     for(let attempt=0;attempt<40;attempt++) {
       await wait(200);
-      if(ready())return {ok:true,opened:true};
+      if(await stableReady())return {ok:true,opened:true};
     }
     return {ok:false,reason:'IPI is opening the '+device+' controls. Check that window if initialization does not finish.'};
   })()`);
@@ -47,13 +56,28 @@ function ensureDevicePage(webContents, requestedDevice) {
   return result;
 }
 
-async function initializeDevicePage(webContents, device) {
-  for (let attempt = 0; attempt < 6; attempt++) {
-    if (!webContents || webContents.isDestroyed()) return;
-    const result = await ensureDevicePage(webContents, device);
-    if (result.ok || result.reason.startsWith('More than one')) return result;
-    await new Promise(resolve=>setTimeout(resolve, 700));
-  }
+function initializeDevicePage(webContents, device) {
+  if (!webContents || webContents.isDestroyed()) return Promise.resolve({ok:false,reason:'The device window is closed.'});
+  const existing=initializing.get(webContents);
+  if(existing)return existing;
+  const task=(async()=>{
+    let attempts = 0;
+    while(!webContents.isDestroyed()) {
+      try {
+        const result=await ensureDevicePage(webContents,device,{allowEntry:true});
+        if(result.ok)return result;
+        if(result.reason.startsWith('More than one'))return result;
+      } catch {
+        // Locale redirects and normal navigation can replace the execution context.
+        // The next pass uses the current document instead of giving up permanently.
+      }
+      await new Promise(resolve=>setTimeout(resolve,++attempts < 6 ? 700 : 5000));
+    }
+    return {ok:false,reason:'The device window is closed.'};
+  })();
+  const result=task.finally(()=>{if(initializing.get(webContents)===result)initializing.delete(webContents)});
+  initializing.set(webContents,result);
+  return result;
 }
 
 module.exports = { ensureDevicePage, initializeDevicePage };

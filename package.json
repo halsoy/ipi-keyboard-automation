@@ -1,6 +1,6 @@
 {
   "name": "ipi-keyboard",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "IPI keyboard and mouse configurators with independent app-based profile switching",
   "main": "src/main.js",
   "author": "Chris",
@@ -11,6 +11,7 @@
     "test:automation": "electron test/automation-smoke.js",
     "test:ui": "electron test/ui-smoke.js",
     "test:devices": "electron test/dual-device-smoke.js",
+    "test:startup": "electron test/startup-smoke.js",
     "build:icon": "electron scripts/build-icon.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win nsis portable"

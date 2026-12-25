@@ -30,7 +30,7 @@ Windows may display a SmartScreen warning because these builds are not code-sign
 Internet access is required: the wrapper loads IPI's current website on every launch,
 so IPI's web updates remain available without rebuilding this wrapper.
 
-On first launch, click **Initialize device** and choose the IPI keyboard in the native
+On first launch, open **Keyboard settings** from **My devices**, click **Initialize device** (or **Add new device**) and choose the IPI keyboard in the native
 device picker. The app retains that authorization in its persistent Electron profile.
 The configurator's regular remapping, lighting, profile and magnetic-switch controls
 remain available. Hardware support depends on IPI's website; this wrapper was tested
@@ -38,7 +38,7 @@ with a QBZ75.
 
 ## Keyboard and mouse together
 
-1. Connect the keyboard in the **IPI Keyboard** window.
+1. Open **Keyboard settings** from the app's **My devices** chooser and pair the keyboard in the **IPI Keyboard** window.
 2. Click **Mouse settings** beside **Profile automation**, or use **Ctrl+2**, to open
    the separate **IPI Mouse — Hazi II X** window. Initialize the mouse there.
 3. Open **Profile automation** and choose the **Keyboard** or **Mouse** tab. Give each
@@ -46,11 +46,17 @@ with a QBZ75.
 4. Use **Keyboard settings** / **Mouse settings**, **Ctrl+1** / **Ctrl+2**, or the tray
    menu to move between them. Both configurators remain loaded while hidden.
 
-When a window starts on IPI's device list, the wrapper opens its matching connected
-device card automatically. Automation also recovers if that window returns to the
-list: connected USB hardware alone does not mount the profile selector. If several
-devices of the same type are connected, choose the intended card manually rather
-than having the wrapper guess.
+Both configurators initialize in the background on startup. You do not need to open
+keyboard settings first: the wrapper waits for slow device discovery and opens the
+matching connected card inside each hidden configurator. If several devices of the
+same type are connected, open that settings window and choose the intended card.
+
+After initialization, **My devices** opens a lightweight local chooser while keeping
+the two configurators mounted. The same keyboard and mouse windows serve both
+manual editing and automation; there are no duplicate background hardware clients.
+IPI's in-page navigation back to its device list is redirected to this chooser before
+it can unload the device controls. The wrapper's own **My devices** button and
+**Alt+Home** open it too. Profile polling never navigates the visible window.
 
 The keyboard keeps switching profiles while you edit mouse DPI or haptics, and mouse
 automation keeps working while you edit the keyboard. Start-with-Windows and
@@ -62,10 +68,18 @@ Use the wrapper's device buttons to keep both connections alive. IPI's own devic
 picker can still replace the device inside a single window; the wrapper buttons open
 the other device's persistent window instead.
 
-Existing device pairings remain usable after upgrading, including when there is no
-per-window assignment file yet. Selecting a device in a window's native picker scopes
-that window's reconnect permissions to its assigned hardware. Unknown devices still
-require native selection, and only the trusted IPI origin can use remembered grants.
+Existing pairings for known IPI models remain usable after upgrading, including when
+there is no per-window assignment file yet. Known keyboard/mouse hardware IDs are
+scoped to the matching window so both hosts cannot open the same paired device.
+Future unrecognized models require a one-time native selection in their intended
+window; that explicit assignment is remembered. Pairing never grants access to the
+other window, and only the trusted IPI origin can use remembered grants.
+
+The app retains the shared focus watcher and skips renderer scans and switching
+commands when the desired profile has not changed. Startup retries back off if a
+device is absent, and the local chooser never opens hardware. Actual USB latency and
+IPI's own CPU use depend on the devices, firmware and current website; regression
+tests use simulated devices and cannot certify performance on physical hardware.
 
 Existing keyboard rules are retained in `automation.json`. Mouse automation starts
 disabled with no assumed profile names and is saved separately in `automation-mouse.json`.
@@ -77,8 +91,11 @@ Mouse profiles use the exact names shown in IPI's left sidebar. IPI may ask for
 confirmation when leaving an onboard mouse profile for a software profile; complete
 that prompt in the Mouse window. Automation pauses at the prompt and never answers it
 automatically. Mouse hardware support depends on IPI's current configurator and firmware.
-Independent switching, migration and window isolation are covered by simulated-device
-tests; the new Hazi II X integration still needs a first hardware check on that mouse.
+Independent switching, migration, retained navigation, delayed startup, permission
+scoping and idle-work suppression are covered by simulated-device tests. The retained
+navigation guard was also checked against the live IPI host without accessing hardware.
+The new startup/retention behavior still needs checking with the physical QBZ75 and
+Hazi II X together.
 
 ## Screenshots
 
@@ -137,6 +154,7 @@ with `npm run build:icon`.
 npm run test:automation
 npm run test:ui
 npm run test:devices
+npm run test:startup
 ```
 
 The GitHub Actions build creates Windows executables for pushes and manual runs.

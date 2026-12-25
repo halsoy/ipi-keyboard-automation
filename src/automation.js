@@ -492,6 +492,10 @@ class ProfileAutomation {
         this.setStatus('waiting', 'Choose a default profile for the mouse before enabling automation.');
         return;
       }
+      // Configurator documents are retained while the device chooser is shown.
+      // Loads/reconnects invalidate this cache in main; unchanged focus needs no
+      // renderer scan or hardware write.
+      if (this.appliedProfile === desired) return;
 
       const page = await ensureDevicePage(this.getWebContents(), this.device);
       if (revision !== this.revision || !this.config.enabled) return;
