@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { app, BrowserWindow, Menu, session } = require('electron');
+const { app, BrowserWindow, Menu, session, dialog } = require('electron');
 const { ProfileAutomation } = require('../src/automation');
 const { listMouseProfiles } = require('../src/mouse-profiles');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ipi-devices-'));
@@ -11,6 +11,10 @@ app.setPath('userData', directory);
 process.env.IPI_DUAL_DEVICE_TEST = '1';
 const legacy = { enabled: false, activationMode: 'focused', defaultProfile: 'K Normal', rules: [{processName:'game.exe',profile:'K FPS'}], minimizeToTray:true, launchAtLogin:false };
 fs.writeFileSync(path.join(directory,'automation.json'),JSON.stringify(legacy));
+const savedKeyboard = { deviceType:'hid',vendorId:0x1234,productId:1,serialNumber:'' };
+const savedMouse = { deviceType:'hid',vendorId:0x1234,productId:2,serialNumber:'' };
+fs.writeFileSync(path.join(directory,'device-grants.json'),JSON.stringify([savedKeyboard,savedMouse]));
+const permissionChecks = {};
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function until(predicate) { for(let i=0;i<100;i++){const value=await predicate();if(value)return value;await pause(50)}throw new Error('Test timed out waiting for UI'); }
 const deadline=setTimeout(()=>{console.error('DUAL_DEVICE_TEST timeout');app.exit(1)},25000);
@@ -42,10 +46,17 @@ function fixture(device) {
 
 app.whenReady().then(async()=>{
   for(const device of ['keyboard','mouse']) {
-    await session.fromPartition('persist:ipi-'+device).protocol.handle('https',()=>new Response(fixture(device),{headers:{'content-type':'text/html'}}));
+    const deviceSession = session.fromPartition('persist:ipi-'+device);
+    const setPermissionHandler = deviceSession.setDevicePermissionHandler.bind(deviceSession);
+    deviceSession.setDevicePermissionHandler = handler => { permissionChecks[device] = handler;setPermissionHandler(handler); };
+    await deviceSession.protocol.handle('https',()=>new Response(fixture(device),{headers:{'content-type':'text/html'}}));
   }
   require('../src/main');
   const keyboard=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='IPI Keyboard'));
+  const request = fingerprint => ({origin:'https://qbz.ipigame.cn',deviceType:'hid',device:fingerprint});
+  assert.equal(permissionChecks.keyboard(request(savedKeyboard)),true,'Upgrade must retain existing keyboard pairing without an assignment file');
+  assert.equal(permissionChecks.keyboard(request({...savedMouse,productId:999})),false,'Unknown hardware must still require native selection');
+  assert.equal(permissionChecks.keyboard({...request(savedKeyboard),origin:'https://example.com'}),false);
   Menu.getApplicationMenu().items[0].submenu.items.find(item=>item.label==='Profile automation settings…').click();
   const settings=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle().includes('Profile Automation')));
   await until(async()=>!settings.webContents.isLoading()&&await settings.webContents.executeJavaScript('Boolean(window.automationAPI)'));
@@ -59,6 +70,20 @@ app.whenReady().then(async()=>{
   await keyboard.webContents.executeJavaScript('localStorage.setItem("legacy-mouse-profile","Saved mouse profile")');
   await api(`window.automationAPI.save({enabled:true,activationMode:'running',defaultProfile:'M Normal',rules:[],launchAtLogin:false,minimizeToTray:true})`);
   const mouse=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle().includes('Hazi II X')));
+  assert.equal(permissionChecks.mouse(request(savedMouse)),true,'New mouse window must retain the existing mouse pairing');
+  const originalPicker = dialog.showMessageBox;
+  dialog.showMessageBox = async () => ({ response:0 });
+  try {
+    for (const [device,window,fingerprint] of [['keyboard',keyboard,savedKeyboard],['mouse',mouse,savedMouse]]) {
+      await new Promise(resolve=>window.webContents.session.emit('select-hid-device',{preventDefault(){}},
+        {deviceList:[{...fingerprint,productName:'Test '+device,deviceId:'test-'+device}]},
+        id=>{assert.equal(id,'test-'+device);resolve()}));
+    }
+  } finally { dialog.showMessageBox = originalPicker; }
+  assert.equal(permissionChecks.keyboard(request(savedKeyboard)),true);
+  assert.equal(permissionChecks.keyboard(request(savedMouse)),false,'Explicit keyboard assignment must narrow only that window');
+  assert.equal(permissionChecks.mouse(request(savedMouse)),true);
+  assert.equal(permissionChecks.mouse(request(savedKeyboard)),false,'Explicit mouse assignment must narrow only that window');
   await until(async()=>!mouse.webContents.isLoading()&&await mouse.webContents.executeJavaScript('Boolean(document.querySelector(".left-menu-bar"))'));
   assert.notEqual(keyboard.webContents.session,mouse.webContents.session);
   assert.equal(await keyboard.webContents.executeJavaScript('localStorage.getItem("window-device")'),'keyboard');

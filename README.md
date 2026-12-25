@@ -56,9 +56,10 @@ Use the wrapper's device buttons to keep both connections alive. IPI's own devic
 picker can still replace the device inside a single window; the wrapper buttons open
 the other device's persistent window instead.
 
-Select each device once in its own native picker after upgrading. Device permissions
-are scoped to the Keyboard or Mouse window to prevent both pages from automatically
-opening the same paired hardware.
+Existing device pairings remain usable after upgrading, including when there is no
+per-window assignment file yet. Selecting a device in a window's native picker scopes
+that window's reconnect permissions to its assigned hardware. Unknown devices still
+require native selection, and only the trusted IPI origin can use remembered grants.
 
 Existing keyboard rules are retained in `automation.json`. Mouse automation starts
 disabled with no assumed profile names and is saved separately in `automation-mouse.json`.

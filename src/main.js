@@ -187,8 +187,11 @@ function configureHardwarePermissions(appSession, getWindow = () => mainWindow, 
 
     const requested = deviceFingerprint(details.deviceType, details.device);
     const kind = sessionDeviceKinds.get(appSession) || 'keyboard';
+    const assigned = deviceAssignments[kind];
+    // Older versions have grants but no per-window assignments. Keep those
+    // pairings discoverable until this window's native picker assigns a device.
     return deviceGrants.some((grant) => sameDevice(grant, requested)) &&
-      deviceAssignments[kind].some(grant => sameDevice(grant, requested));
+      (assigned.length === 0 || assigned.some(grant => sameDevice(grant, requested)));
   });
 
   appSession.on('select-hid-device', (event, details, callback) => {
@@ -598,7 +601,7 @@ function createSettingsWindow(device = 'keyboard') {
 }
 
 function configureLaunchAtLogin() {
-  if (!automation || process.platform !== 'win32') return;
+  if (IS_INTEGRATION_TEST || !automation || process.platform !== 'win32') return;
   const executable = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
   app.setLoginItemSettings({
     openAtLogin: automation.config.launchAtLogin,
