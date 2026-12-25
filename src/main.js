@@ -25,6 +25,7 @@ const { createMouseWindow } = require('./mouse-window');
 const { ensureDevicePage, initializeDevicePage } = require('./device-page');
 const { createDeviceHub, isDeviceListURL } = require('./device-hub');
 const { deviceType: knownDeviceType } = require('./device-types');
+const { deviceSnapshot, requestDevice, selectDevice, manageDevice } = require('./device-management');
 
 const CONFIGURATOR_URL = process.env.IPI_WRAPPER_URL || 'https://qbz.ipigame.cn/en-us/devices';
 const TRUSTED_ORIGINS = new Set(['https://qbz.ipigame.cn']);
@@ -47,6 +48,7 @@ let mouseStorageSeed = null;
 let requestedView = 'keyboard';
 let deviceHub;
 const readyDevices = new WeakSet();
+const pairingParents = new Map();
 const configuredSessions = new WeakSet();
 const sessionWindows = new WeakMap();
 const sessionDeviceKinds = new WeakMap();
@@ -136,8 +138,8 @@ function describeDevice(device) {
   return `${name} (VID ${vendor}, PID ${product})`;
 }
 
-async function chooseDevice(deviceType, details, callback, parent = mainWindow) {
-  const deviceName = parent?.getTitle().includes('Mouse') ? 'mouse' : 'keyboard';
+async function chooseDevice(deviceType, details, callback, parent = mainWindow, role) {
+  const deviceName = role || (parent?.getTitle().includes('Mouse') ? 'mouse' : 'keyboard');
   const devices = (details.deviceList || []).filter(device => !knownDeviceType(device) || knownDeviceType(device) === deviceName);
 
   if (devices.length === 0) {
@@ -210,12 +212,14 @@ function configureHardwarePermissions(appSession, getWindow = () => mainWindow, 
 
   appSession.on('select-hid-device', (event, details, callback) => {
     event.preventDefault();
-    void chooseDevice('hid', details, callback, sessionWindows.get(appSession)());
+    const role = sessionDeviceKinds.get(appSession);
+    void chooseDevice('hid', details, callback, pairingParents.get(role) || sessionWindows.get(appSession)(), role);
   });
 
   appSession.on('select-usb-device', (event, details, callback) => {
     event.preventDefault();
-    void chooseDevice('usb', details, callback, sessionWindows.get(appSession)());
+    const role = sessionDeviceKinds.get(appSession);
+    void chooseDevice('usb', details, callback, pairingParents.get(role) || sessionWindows.get(appSession)(), role);
   });
 }
 
@@ -493,9 +497,11 @@ function createWindow() {
 function showMainWindow() {
   requestedView = 'keyboard';
   if (!mainWindow || mainWindow.isDestroyed()) createWindow();
-  mainWindow.show();
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.focus();
+  if (!IS_INTEGRATION_TEST) {
+    mainWindow.show();
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
   if (mouseWindow && !mouseWindow.isDestroyed()) mouseWindow.hide();
   deviceHub?.hide();
 }
@@ -506,6 +512,30 @@ function showDeviceHub() {
     deviceHub = createDeviceHub({
       onDevice: device => device === 'mouse' ? void showMouseWindow() : showMainWindow(),
       onSettings: () => createSettingsWindow(activeSettingsDevice),
+      getDevices: () => Promise.all([
+        deviceSnapshot(mainWindow?.webContents,'keyboard'),
+        deviceSnapshot(mouseWindow?.webContents,'mouse')
+      ]),
+      onPair: async kind => {
+        const window = kind === 'mouse' ? ensureMouseWindow() : mainWindow;
+        const engine = kind === 'mouse' ? mouseAutomation : automation;
+        return manageDevice(engine, async () => {
+          await window.ipiReady;
+          pairingParents.set(kind,deviceHub);
+          try {
+            const result=await requestDevice(window.webContents);
+            if(result.ok)void initializeDevicePage(window.webContents,kind);
+            return result;
+          } finally { pairingParents.delete(kind); }
+        });
+      },
+      onSelect: async (kind,id) => {
+        const window = kind === 'mouse' ? ensureMouseWindow() : mainWindow;
+        const engine = kind === 'mouse' ? mouseAutomation : automation;
+        const result=await manageDevice(engine,()=>selectDevice(window.webContents,id,kind));
+        if(result.ok) { if(kind==='mouse')void showMouseWindow();else showMainWindow(); }
+        return result;
+      },
       onClose: () => { if (isQuitting) return false; if (automation?.config.minimizeToTray) return true; app.quit(); return false; }
     });
   }
@@ -728,10 +758,12 @@ function registerAutomationIpc() {
     event.returnValue = fromConfigurator(event) && event.sender === mouseWindow?.webContents ? mouseStorageSeed : null;
   });
   ipcMain.on('automation:device-ready', event => { if(fromConfigurator(event))readyDevices.add(event.sender); });
+  ipcMain.on('automation:devices-changed', event => { if(fromConfigurator(event))deviceHub?.refreshDevices(); });
   ipcMain.on('automation:device-reconnect', event => {
     if (!fromConfigurator(event)) return;
     const engine = event.sender === mouseWindow?.webContents ? mouseAutomation : automation;
     if (engine) engine.appliedProfile = '';
+    deviceHub?.refreshDevices();
   });
   ipcMain.on('automation:show-devices', event => { if(fromConfigurator(event))showDeviceHub(); });
   ipcMain.on('automation:show-device', (event, device) => {

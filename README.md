@@ -51,6 +51,18 @@ keyboard settings first: the wrapper waits for slow device discovery and opens t
 matching connected card inside each hidden configurator. If several devices of the
 same type are connected, open that settings window and choose the intended card.
 
+**My devices** lists connected and remembered keyboards and mice by their names in
+IPI, with online/offline state, connection type, battery percentage when available,
+and the current device. Click **Add device**, **Add keyboard** or **Add mouse** to
+open IPI's existing authorization flow, or **Open settings** beside a connected
+device to select it in its existing configurator. A connected USB receiver alone
+does not make a sleeping/offline wireless mouse appear connected.
+
+The list reads IPI's live device store and updates on device-state changes; it does
+not open additional hardware connections or poll the USB bus. Adding/selecting a
+device waits for any in-flight automation command for that device to finish. A
+canceled picker preserves the current connection and profile state.
+
 After initialization, **My devices** opens a lightweight local chooser while keeping
 the two configurators mounted. The same keyboard and mouse windows serve both
 manual editing and automation; there are no duplicate background hardware clients.
@@ -155,6 +167,7 @@ npm run test:automation
 npm run test:ui
 npm run test:devices
 npm run test:startup
+npm run test:management
 ```
 
 The GitHub Actions build creates Windows executables for pushes and manual runs.

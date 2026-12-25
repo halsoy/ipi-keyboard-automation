@@ -387,6 +387,7 @@ class ProfileAutomation {
     this.timer = null;
     this.focusWatcher = null;
     this.tickRunning = false;
+    this.managementBusy = false;
     this.revision = 0;
     this.desiredProfile = '';
     this.appliedProfile = '';
@@ -464,7 +465,7 @@ class ProfileAutomation {
   }
 
   async tick() {
-    if (this.tickRunning || !this.config.enabled) return;
+    if (this.tickRunning || this.managementBusy || !this.config.enabled) return;
     this.tickRunning = true;
     const revision = this.revision;
 

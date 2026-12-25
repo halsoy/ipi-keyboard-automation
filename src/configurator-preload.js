@@ -3,6 +3,7 @@
 const { ipcRenderer, contextBridge } = require('electron');
 
 if (process.argv.includes('--ipi-persistent') && window.top === window && location.origin === 'https://qbz.ipigame.cn') {
+  contextBridge.executeInMainWorld({func:()=>performance.setResourceTimingBufferSize(1500)});
   try {
     const appearance = JSON.parse(localStorage.getItem('appearance') || '{}');
     if (!appearance.localeManuallySet) {
@@ -37,6 +38,10 @@ window.addEventListener('DOMContentLoaded', () => {
   let guardInstalled = false;
   if(persistent) {
     document.addEventListener('ipi-wrapper-show-devices', () => ipcRenderer.send('automation:show-devices'));
+    let update;
+    document.addEventListener('ipi-wrapper-devices-changed', () => {
+      clearTimeout(update);update=setTimeout(()=>ipcRenderer.send('automation:devices-changed'),250);
+    });
     for (const event of ['connect','disconnect']) navigator.hid?.addEventListener(event,()=>ipcRenderer.send('automation:device-reconnect'));
   }
   const preserveDevice = roots => {
@@ -48,6 +53,11 @@ window.addEventListener('DOMContentLoaded', () => {
     try { guardInstalled = Boolean(contextBridge.executeInMainWorld({func: ready => {
       const state=window.__ipiRetainedDevice ||= {ready:false,router:null};
       state.ready ||= ready;
+      const stores=document.querySelector('#app')?.__vue_app__?.config.globalProperties.$pinia?._s;
+      const store=stores && [...stores.values()].find(value=>Array.isArray(value.devices) && typeof value.switchDevice==='function');
+      if(store?.$subscribe && !state.deviceSubscription) {
+        state.deviceSubscription=store.$subscribe(()=>document.dispatchEvent(new Event('ipi-wrapper-devices-changed')),{detached:true});
+      }
       const router=document.querySelector('#app')?.__vue_app__?.config.globalProperties.$router;
       if(!router)return false;
       if(state.router===router)return true;

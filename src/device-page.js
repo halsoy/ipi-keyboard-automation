@@ -34,6 +34,7 @@ function ensureDevicePage(webContents, requestedDevice, { allowEntry = false } =
     const stableReady = async () => { if(!ready())return false;if(!${JSON.stringify(allowEntry)})return true;await wait(250);return ready(); };
     if(await stableReady())return {ok:true};
     if(!${JSON.stringify(allowEntry)})return {ok:false,reason:'Open the '+device+' settings in its own window to resume profile automation. Navigation is left under your control.'};
+    if(roots().some(root=>[...root.querySelectorAll('.el-loading-mask')].some(mask=>mask.getBoundingClientRect().height>0)))return {ok:false,reason:'IPI is still loading the '+device+' connection.'};
     const cards = [...new Set(roots().flatMap(root=>[...root.querySelectorAll('.el-card.cursor-pointer')]))];
     const matching = cards.filter(card=>{
       const image=card.querySelector('img');

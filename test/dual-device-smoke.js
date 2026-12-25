@@ -148,6 +148,7 @@ app.whenReady().then(async()=>{
   assert.equal(await keyboard.webContents.executeJavaScript('window.openedKinds.length'),keyboardEntries,'Returning to the chooser must not reopen a hardware connection');
   const chooser=await until(()=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='IPI — My devices'));
   await until(()=>!chooser.webContents.isLoading());
+  await until(async()=>await chooser.webContents.executeJavaScript('document.querySelector("main").getAttribute("aria-busy")==="false"'));
   const liveWindows=BrowserWindow.getAllWindows().length;
   const originalExecute=[keyboard,mouse].map(window=>window.webContents.executeJavaScript.bind(window.webContents));
   let backgroundScans=0;
