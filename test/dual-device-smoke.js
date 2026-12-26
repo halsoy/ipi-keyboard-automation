@@ -114,6 +114,9 @@ app.whenReady().then(async()=>{
   assert.equal(await keyboard.webContents.executeJavaScript('localStorage.getItem("window-device")'),'keyboard');
   assert.equal(await mouse.webContents.executeJavaScript('localStorage.getItem("window-device")'),'mouse');
   assert.equal(await mouse.webContents.executeJavaScript('localStorage.getItem("legacy-mouse-profile")'),'Saved mouse profile');
+  // Loading the device list precedes mounting the mouse configurator. Profile
+  // suggestions are intentionally read-only and cannot initialize it for us.
+  await until(async()=>await mouse.webContents.executeJavaScript('Boolean(document.querySelector(".left-menu-bar .el-menu-item"))'));
   assert.deepEqual(await api('window.automationAPI.getProfiles()'),['M Normal','M FPS','M Edit']);
   assert.equal(await mouse.webContents.executeJavaScript('window.wrongDeviceSelections'),0);
   assert.equal(await keyboard.webContents.executeJavaScript('window.wrongDeviceSelections'),0);
