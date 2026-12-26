@@ -27,8 +27,9 @@ website and firmware belong to their respective owners; they are not bundled her
 
 Download the installer or portable executable from the [latest release](https://github.com/halsoy/ipi-keyboard-automation/releases/latest).
 Windows may display a SmartScreen warning because these builds are not code-signed.
-Internet access is required: the wrapper loads IPI's current website on every launch,
-so IPI's web updates remain available without rebuilding this wrapper.
+The wrapper tries IPI's current website on every launch, so IPI's web updates remain
+available without rebuilding this wrapper. An optional offline backup can keep a
+previously prepared configurator usable during an internet/server outage.
 
 On first launch, open **Keyboard settings** from **My devices**, click **Initialize device** (or **Add new device**) and choose the IPI keyboard in the native
 device picker. The app retains that authorization in its persistent Electron profile.
@@ -62,6 +63,45 @@ The list reads IPI's live device store and updates on device-state changes; it d
 not open additional hardware connections or poll the USB bus. Adding/selecting a
 device waits for any in-flight automation command for that device to finish. A
 canceled picker preserves the current connection and profile state.
+
+## Optional offline backup
+
+**Keep a backup** on the start page is **off by default**. Enable it while online
+with the devices connected. Preparing/updating the backup reloads the device pages
+once; pairing permissions and automation rules remain in place. **Backup details**
+shows when each device's backup was saved, along with **Update backup** and
+**Delete saved backup** controls.
+
+The app always attempts live IPI on a fresh launch/reload. When a required live
+resource fails or times out, it can replay the last prepared configurator under
+the same HTTPS origin and existing WebHID permissions. A **SAVED IPI** indicator
+identifies that mode. The loaded fallback stays stable until you reload or choose
+**Update backup** to try live again; it does not interrupt an active connection
+with repeated background reloads.
+
+A backup becomes ready only after the configurator initializes and its HTML,
+scripts, styles, lazy modules and public device metadata finish downloading.
+New saves are staged separately, and a failed/partial update cannot replace the
+previous complete generation. Saved files are checked for corruption before replay;
+the previous generation is retained as a fallback too. Large assets are streamed
+to disk, with bounded background fetching, rather than held as another browser
+or a full in-memory copy.
+
+This is not a bundled independent copy of IPI's software. Each device needs an
+initial successful online preparation, and uncached/new server features remain
+unavailable during an outage. Firmware packages, account services, cloud profiles
+and write requests are never served from the offline backup. Firmware shortcuts
+are not added to the start page; use IPI's existing update screens for the full
+device-specific workflow. Actual firmware flashing is not tested by this wrapper.
+
+## Start page and About
+
+The start page follows the compact, flat styling used by Plan A and Reel, including
+light/dark mode and narrow windows. **About** in the bottom-right corner explains
+the live configurators, independent app profiles, notification-area behavior and
+optional offline backup. This community project is made by **halsoy**, vibed with AI.
+
+## Connection and automation behavior
 
 After initialization, **My devices** opens a lightweight local chooser while keeping
 the two configurators mounted. The same keyboard and mouse windows serve both
@@ -137,8 +177,10 @@ Yes. Rules match Windows executable names, so you can use separate profiles for
 video editors, design software, or other programs as well as games.
 
 **Does it require internet access, and will it receive IPI web updates?**
-Internet access is required. It loads IPI's live web app rather than bundling a
+The normal mode loads IPI's live web app rather than bundling a
 frozen copy. Reload or restart to load available changes from IPI.
+Optional offline backup is off by default; enable **Keep a backup** while online
+to prepare a saved fallback for outages. Firmware/cloud services still require internet.
 
 **Which IPI devices are supported?**
 Keyboard support has been tested with a QBZ75. The independent mouse configurator
@@ -168,6 +210,9 @@ npm run test:ui
 npm run test:devices
 npm run test:startup
 npm run test:management
+npm run test:offline
+npm run test:backup-startup
+npm run test:hub
 ```
 
 The GitHub Actions build creates Windows executables for pushes and manual runs.

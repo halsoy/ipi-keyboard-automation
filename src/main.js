@@ -26,6 +26,8 @@ const { ensureDevicePage, initializeDevicePage } = require('./device-page');
 const { createDeviceHub, isDeviceListURL } = require('./device-hub');
 const { deviceType: knownDeviceType } = require('./device-types');
 const { deviceSnapshot, requestDevice, selectDevice, manageDevice } = require('./device-management');
+const { OfflineBackup } = require('./offline-backup');
+const { loadConfigurator } = require('./configurator-load');
 
 const CONFIGURATOR_URL = process.env.IPI_WRAPPER_URL || 'https://qbz.ipigame.cn/en-us/devices';
 const TRUSTED_ORIGINS = new Set(['https://qbz.ipigame.cn']);
@@ -47,8 +49,10 @@ let activeSettingsDevice = 'keyboard';
 let mouseStorageSeed = null;
 let requestedView = 'keyboard';
 let deviceHub;
+let offlineBackup;
 const readyDevices = new WeakSet();
 const pairingParents = new Map();
+const backupChecks = new Set();
 const configuredSessions = new WeakSet();
 const sessionWindows = new WeakMap();
 const sessionDeviceKinds = new WeakMap();
@@ -180,6 +184,7 @@ async function chooseDevice(deviceType, details, callback, parent = mainWindow, 
 }
 
 function configureHardwarePermissions(appSession, getWindow = () => mainWindow, kind = 'keyboard') {
+  offlineBackup?.attach(appSession,kind);
   sessionWindows.set(appSession, getWindow);
   sessionDeviceKinds.set(appSession, kind);
   if (configuredSessions.has(appSession)) return;
@@ -277,7 +282,7 @@ function createWindow() {
   registerMainWindowShortcuts(mainWindow);
   mainWindow.webContents.on('did-finish-load', () => {
     automation && (automation.appliedProfile = '');
-    void initializeDevicePage(mainWindow.webContents, 'keyboard').catch(error=>console.warn('Keyboard initialization:',error.message));
+    void initializeDevicePage(mainWindow.webContents, 'keyboard').then(result=>{if(result?.ok)void verifyBackupReady('keyboard',mainWindow.webContents)}).catch(error=>console.warn('Keyboard initialization:',error.message));
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -455,6 +460,8 @@ function createWindow() {
 
   mainWindow.webContents.on('did-fail-load', async (_event, errorCode, errorDescription, url, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
+    if(offlineBackup?.states.get('keyboard')?.mode==='offline')return;
+    if(await offlineBackup?.recover('keyboard'))return;
 
     const result = await dialog.showMessageBox(mainWindow, {
       type: 'error',
@@ -491,7 +498,23 @@ function createWindow() {
     }
   });
 
-  mainWindow.ipiReady = mainWindow.loadURL(CONFIGURATOR_URL).catch(error=>console.warn('Keyboard page load:',error.message));
+  offlineBackup?.beginLoad('keyboard');
+  mainWindow.ipiReady = loadConfigurator(mainWindow,CONFIGURATOR_URL);
+}
+
+async function verifyBackupReady(kind,contents) {
+  const state=offlineBackup?.states.get(kind),candidate=state?.candidate;
+  if(!offlineBackup?.enabled || state.mode!=='live' || !candidate || candidate.ready || candidate.failed || backupChecks.has(kind))return;
+  backupChecks.add(kind);
+  try {
+    const snapshot=await deviceSnapshot(contents,kind);
+    if(!snapshot.devices.some(device=>device.connected && device.active))return;
+    const controls=await ensureDevicePage(contents,kind);
+    if(controls.ok && offlineBackup.states.get(kind).candidate===candidate && !candidate.canceled)offlineBackup.markReady(kind);
+  } catch {
+    // A replacement document can invalidate a pending readiness query. Its
+    // ready/device event retries against the current context instead.
+  } finally {backupChecks.delete(kind);}
 }
 
 function showMainWindow() {
@@ -512,6 +535,21 @@ function showDeviceHub() {
     deviceHub = createDeviceHub({
       onDevice: device => device === 'mouse' ? void showMouseWindow() : showMainWindow(),
       onSettings: () => createSettingsWindow(activeSettingsDevice),
+      onSource: () => void shell.openExternal('https://github.com/halsoy/ipi-keyboard-automation'),
+      getAppInfo: () => ({version:app.getVersion(),offline:offlineBackup.status()}),
+      onOffline: async action => {
+        if(action==='clear')return offlineBackup.clear();
+        if(action==='refresh' && !offlineBackup.enabled)return offlineBackup.status();
+        if(typeof action==='boolean')await offlineBackup.setEnabled(action);
+        if(action===true || action==='refresh') {
+          for(const [kind,window] of [['keyboard',mainWindow],['mouse',mouseWindow]]) {
+            if(!window || window.isDestroyed())continue;
+            readyDevices.delete(window.webContents);offlineBackup.beginLoad(kind);
+            window.ipiReady=loadConfigurator(window,CONFIGURATOR_URL);
+          }
+        }
+        return offlineBackup.status();
+      },
       getDevices: () => Promise.all([
         deviceSnapshot(mainWindow?.webContents,'keyboard'),
         deviceSnapshot(mouseWindow?.webContents,'mouse')
@@ -524,7 +562,7 @@ function showDeviceHub() {
           pairingParents.set(kind,deviceHub);
           try {
             const result=await requestDevice(window.webContents);
-            if(result.ok)void initializeDevicePage(window.webContents,kind);
+            if(result.ok)void initializeDevicePage(window.webContents,kind).then(ready=>{if(ready?.ok)void verifyBackupReady(kind,window.webContents)});
             return result;
           } finally { pairingParents.delete(kind); }
         });
@@ -550,6 +588,7 @@ function ensureMouseWindow() {
     configurePermissions: configureHardwarePermissions,
     beforeLoad: async () => {
       await mainWindow?.ipiReady;
+      offlineBackup?.beginLoad('mouse');
       if (mainWindow && !mainWindow.isDestroyed() && isTrustedOrigin(mainWindow.webContents.getURL())) {
         try {
           mouseStorageSeed = await mainWindow.webContents.executeJavaScript('Object.fromEntries(Object.entries(localStorage))');
@@ -560,7 +599,7 @@ function ensureMouseWindow() {
     onReady: () => {
       mouseStorageSeed = null;
       mouseAutomation && (mouseAutomation.appliedProfile = '');
-      void initializeDevicePage(mouseWindow?.webContents, 'mouse').catch(error=>console.warn('Mouse initialization:',error.message));
+      void initializeDevicePage(mouseWindow?.webContents, 'mouse').then(result=>{if(result?.ok)void verifyBackupReady('mouse',mouseWindow.webContents)}).catch(error=>console.warn('Mouse initialization:',error.message));
     },
     onDevices: showDeviceHub,
     isReady: contents => readyDevices.has(contents),
@@ -758,7 +797,11 @@ function registerAutomationIpc() {
     event.returnValue = fromConfigurator(event) && event.sender === mouseWindow?.webContents ? mouseStorageSeed : null;
   });
   ipcMain.on('automation:device-ready', event => { if(fromConfigurator(event))readyDevices.add(event.sender); });
-  ipcMain.on('automation:devices-changed', event => { if(fromConfigurator(event))deviceHub?.refreshDevices(); });
+  ipcMain.on('automation:devices-changed', event => {
+    if(!fromConfigurator(event))return;
+    deviceHub?.refreshDevices();
+    void verifyBackupReady(event.sender===mouseWindow?.webContents?'mouse':'keyboard',event.sender);
+  });
   ipcMain.on('automation:device-reconnect', event => {
     if (!fromConfigurator(event)) return;
     const engine = event.sender === mouseWindow?.webContents ? mouseAutomation : automation;
@@ -850,6 +893,7 @@ function createMenu() {
           const window = BrowserWindow.getFocusedWindow();
           if (window === mainWindow || window === mouseWindow) {
             readyDevices.delete(window.webContents);
+            offlineBackup?.beginLoad(window===mouseWindow?'mouse':'keyboard');
             void window.loadURL(CONFIGURATOR_URL);
           }
         } },
@@ -901,6 +945,17 @@ if (!hasSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    offlineBackup = new OfflineBackup({
+      directory:path.join(app.getPath('userData'),'offline-backup'),
+      onChange: state => { if(deviceHub && !deviceHub.isDestroyed())deviceHub.webContents.send('automation:hub-offline',state); },
+      onFallback: kind => {
+        const window=kind==='mouse'?mouseWindow:mainWindow;
+        if(!window || window.isDestroyed() || isQuitting)return;
+        readyDevices.delete(window.webContents);
+        // Let the failed URLLoader unwind before replaying the same HTTPS URL.
+        setTimeout(()=>{if(!window.isDestroyed() && !isQuitting && offlineBackup.states.get(kind)?.mode==='offline'){window.webContents.stop();window.ipiReady=loadConfigurator(window,CONFIGURATOR_URL)}},150);
+      }
+    });
     readGrants();
     createWindow();
     const getForegroundProcess = () => focusWatcher?.ready ? focusWatcher.current : null;
@@ -945,6 +1000,7 @@ if (!hasSingleInstanceLock) {
     automation?.stop();
     mouseAutomation?.stop();
     focusWatcher?.stop();
+    offlineBackup?.close();
   });
 
   app.on('window-all-closed', () => {

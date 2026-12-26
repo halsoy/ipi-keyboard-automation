@@ -10,9 +10,9 @@ function isDeviceListURL(value) {
   } catch { return false; }
 }
 
-function createDeviceHub({ onDevice, onSettings, onClose, getDevices, onPair, onSelect }) {
+function createDeviceHub({ onDevice, onSettings, onClose, getDevices, onPair, onSelect, getAppInfo, onOffline, onSource }) {
   const window = new BrowserWindow({
-    width: 980, height: 680, minWidth: 620, minHeight: 460, show: false,
+    width: 1120, height: 760, minWidth: 680, minHeight: 500, show: false,
     title: 'IPI — My devices', icon: path.join(__dirname, 'assets', 'icon.ico'),
     autoHideMenuBar: true, backgroundColor: '#0c0d12',
     webPreferences: { preload: path.join(__dirname, 'device-hub-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false }
@@ -24,11 +24,14 @@ function createDeviceHub({ onDevice, onSettings, onClose, getDevices, onPair, on
     if (!authorized(event)) return;
     if (action === 'keyboard' || action === 'mouse') onDevice(action);
     else if (action === 'settings') onSettings();
+    else if (action === 'source') onSource();
   };
   ipcMain.on('automation:hub-action', receive);
   ipcMain.handle('automation:hub-request', async (event, request) => {
     if (!authorized(event)) return null;
     if (request?.action === 'devices') return getDevices();
+    if (request?.action === 'app-info') return getAppInfo();
+    if (request?.action === 'offline' && [true,false,'refresh','clear'].includes(request.value))return onOffline(request.value);
     if (!['keyboard','mouse'].includes(request?.kind)) return null;
     if (request.action === 'pair') return onPair(request.kind);
     if (request.action === 'select' && typeof request.id === 'string') return onSelect(request.kind,request.id);

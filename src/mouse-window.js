@@ -2,6 +2,7 @@
 const { BrowserWindow, session, shell } = require('electron');
 const path = require('node:path');
 const { isDeviceListURL } = require('./device-hub');
+const { loadConfigurator } = require('./configurator-load');
 
 function createMouseWindow({ url, configurePermissions, keepInTray, onReady, onClosed, onSettings, onDevices, onQuit, isReady = () => false, beforeLoad = async () => {} }) {
   const mouseSession = session.fromPartition('persist:ipi-mouse');
@@ -48,7 +49,7 @@ function createMouseWindow({ url, configurePermissions, keepInTray, onReady, onC
   window.on('close', event => { if (keepInTray()) { event.preventDefault(); window.hide(); } else onQuit?.(); });
   window.on('closed', onClosed);
   window.ipiReady = beforeLoad().then(() => {
-    if (!window.isDestroyed()) return window.loadURL(url);
+    if (!window.isDestroyed()) return loadConfigurator(window,url);
   }).catch(error => console.warn('Mouse configurator could not load:', error.message));
   return window;
 }

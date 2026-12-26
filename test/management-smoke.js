@@ -56,6 +56,13 @@ app.whenReady().then(async()=>{
   assert.equal(await ui('document.querySelectorAll("li[data-connected=false] button:disabled").length'),2);
   assert.match(await ui('document.body.innerText'),/Hazi II X/);
   assert.match(await ui('document.body.innerText'),/79% battery/);
+  assert.equal(await ui('document.querySelector("#offline-enabled").checked'),false,'Offline backup must be opt-in');
+  await ui('document.querySelector("#about").click()');
+  assert.equal(await ui('document.querySelector("#about-dialog").open'),true);
+  assert.match(await ui('document.querySelector("#about-dialog").textContent'),/halsoy/);
+  assert.match(await ui('document.querySelector("#about-dialog").textContent'),/Vibed with AI/);
+  assert.doesNotMatch(await ui('document.querySelector("#about-dialog").textContent'),/Chris/);
+  await ui('document.querySelector("#about-close").click()');
   const connections=[keyboard.webContents.id,mouse.webContents.id];
   const entries=await keyboard.webContents.executeJavaScript('window.entries');
   const count=BrowserWindow.getAllWindows().length;
